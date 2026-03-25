@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LiveFlow - 直播视频处理系统</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <!-- 头部 -->
+    <header class="header">
+      <h1>LiveFlow</h1>
+      <p class="subtitle">直播视频处理系统 - 自动生成公众号文章</p>
+    </header>
+
+    <!-- 上传区域 -->
+    <section class="upload-section">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="upload">文件上传</button>
+        <button class="tab-btn" data-tab="url">URL下载</button>
+      </div>
+
+      <!-- 文件上传 -->
+      <div class="tab-content active" id="upload-tab">
+        <div class="dropzone" id="dropzone">
+          <div class="dropzone-content">
+            <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <p>拖拽视频文件到这里，或点击选择文件</p>
+            <p class="hint">支持 MP4, MOV, AVI, MKV 格式，最大 2GB</p>
+          </div>
+          <input type="file" id="file-input" accept=".mp4,.mov,.avi,.mkv,.flv,.wmv" hidden>
+        </div>
+      </div>
+
+      <!-- URL下载 -->
+      <div class="tab-content" id="url-tab">
+        <div class="url-input-wrapper">
+          <input type="url" id="url-input" placeholder="输入视频URL地址">
+          <button id="url-btn" class="btn primary">下载</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 任务列表 -->
+    <section class="tasks-section">
+      <h2>任务列表</h2>
+      <div class="tasks-list" id="tasks-list">
+        <p class="empty-message">暂无任务</p>
+      </div>
+    </section>
+
+    <!-- 任务详情模态框 -->
+    <div class="modal" id="task-modal">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3 id="modal-title">任务详情</h3>
+          <button class="close-btn" id="close-modal">&times;</button>
+        </div>
+        <div class="modal-body" id="modal-body">
+          <!-- 动态填充 -->
+        </div>
+      </div>
+    </div>
+
+    <!-- 文件浏览器模态框 -->
+    <div class="modal" id="files-modal">
+      <div class="modal-content large">
+        <div class="modal-header">
+          <h3>文件浏览</h3>
+          <button class="close-btn" id="close-files-modal">&times;</button>
+        </div>
+        <div class="modal-body" id="files-body">
+          <!-- 动态填充 -->
+        </div>
+      </div>
+    </div>
+
+    <!-- 文件内容模态框 -->
+    <div class="modal" id="content-modal">
+      <div class="modal-content large">
+        <div class="modal-header">
+          <h3 id="content-title">文件内容</h3>
+          <button class="close-btn" id="close-content-modal">&times;</button>
+        </div>
+        <div class="modal-body" id="content-body">
+          <!-- 动态填充 -->
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

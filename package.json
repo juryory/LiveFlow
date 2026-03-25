@@ -1,0 +1,39 @@
+{
+  "name": "liveflow",
+  "version": "1.0.0",
+  "description": "直播视频处理系统 - 自动生成公众号文章",
+  "main": "app/server.js",
+  "scripts": {
+    "start": "node app/server.js",
+    "dev": "node --watch app/server.js",
+    "workflow": "node script/workflow.js",
+    "transcode": "node script/01_transcode.js",
+    "upload": "node script/02_upload_cos.js",
+    "asr": "node script/03_asr.js",
+    "split-srt": "node script/04_split_srt.js",
+    "merge-srt": "node script/05_merge_srt.js",
+    "gen-summary": "node script/06_gen_summary.js",
+    "merge-summary": "node script/07_merge_summary.js",
+    "gen-article": "node script/08_gen_article.js",
+    "gen-image-article": "node script/09_gen_image_article.js",
+    "gen-cover": "node script/10_gen_cover.js",
+    "gen-timeline": "node script/11_gen_timeline.js",
+    "gen-clips": "node script/12_gen_clips.js",
+    "cleanup": "node script/14_cleanup.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "multer": "^2.0.0-rc.4",
+    "fluent-ffmpeg": "^2.1.3",
+    "cos-nodejs-sdk-v5": "^2.14.0",
+    "tencentcloud-sdk-nodejs": "^4.0.0",
+    "sql.js": "^1.10.3",
+    "dotenv": "^16.0.0",
+    "uuid": "^11.0.0",
+    "axios": "^1.8.0"
+  },
+  "devDependencies": {},
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
