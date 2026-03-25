@@ -5,7 +5,8 @@
       "Bash(rm -rf node_modules package-lock.json && npm install 2>&1 | head -50)",
       "Bash(ls -la *.js 2>/dev/null || echo \"No JS files in root\")",
       "Bash(timeout 10 node app/server.js 2>&1 || true)",
-      "Bash(timeout 8 node app/server.js 2>&1 || true)"
+      "Bash(timeout 8 node app/server.js 2>&1 || true)",
+      "Bash(git push)"
     ]
   }
 }
