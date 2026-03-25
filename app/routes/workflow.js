@@ -1,227 +1,270 @@
 /**
- * 工作流路由
+ * Workflow task routes.
  */
 
 const express = require('express');
-const { taskOps, stepOps, initDatabase } = require('../database');
-const { runWorkflow } = require('../../script/workflow');
+const { initDatabase, taskOps, stepOps } = require('../database');
+const {
+  ensureWorkflowState,
+  findResumeStepKey,
+  getStepByKey,
+  runWorkflow
+} = require('../../script/workflow');
 const logger = require('../../utils/logger');
 
 const router = express.Router();
 
-// 数据库初始化标志
 let dbInitialized = false;
+const runningWorkflows = new Map();
 
-/**
- * 确保数据库已初始化
- */
-const ensureDbInit = async () => {
+async function ensureDbInit() {
   if (!dbInitialized) {
     await initDatabase();
     dbInitialized = true;
   }
-};
+}
 
-// 存储运行中的工作流
-const runningWorkflows = new Map();
+function isStepInvalidated(step) {
+  return step.status === 'pending'
+    && !step.output_path
+    && !step.started_at
+    && !step.completed_at
+    && (Number(step.attempt_count) || 0) > 0;
+}
 
-/**
- * POST /api/tasks/:id/start
- * 启动工作流
- */
+function serializeTask(task) {
+  return {
+    id: task.id,
+    videoName: task.video_name,
+    videoPath: task.video_path,
+    workDir: task.work_dir,
+    statePath: task.state_path,
+    runMode: task.run_mode || 'full',
+    status: task.status,
+    currentStep: task.current_step,
+    progress: task.progress,
+    errorMessage: task.error_message,
+    createdAt: task.created_at,
+    updatedAt: task.updated_at
+  };
+}
+
+function serializeSteps(task, steps) {
+  const busy = task.status === 'processing';
+  return steps.map((step) => {
+    const definition = getStepByKey(step.step_key);
+    return {
+      id: step.id,
+      stepKey: step.step_key,
+      name: step.step_name || definition?.name || step.step_key,
+      order: step.step_order,
+      status: step.status,
+      outputPath: step.output_path,
+      errorMessage: step.error_message,
+      attemptCount: Number(step.attempt_count) || 0,
+      startedAt: step.started_at,
+      completedAt: step.completed_at,
+      canResumeFromHere: !busy,
+      canRunStepOnly: !busy,
+      isInvalidated: isStepInvalidated(step)
+    };
+  });
+}
+
+async function launchWorkflow(task, options) {
+  if (runningWorkflows.has(task.id)) {
+    throw new Error('\u4efb\u52a1\u6b63\u5728\u5904\u7406\u4e2d');
+  }
+
+  taskOps.update(task.id, {
+    status: 'processing',
+    run_mode: options.mode || 'full',
+    error_message: null
+  });
+
+  const workflowPromise = runWorkflow(task.id, task.video_path, options);
+  runningWorkflows.set(task.id, workflowPromise);
+
+  workflowPromise
+    .then((result) => {
+      runningWorkflows.delete(task.id);
+      if (result.success) {
+        logger.success(`\u5de5\u4f5c\u6d41\u6267\u884c\u5b8c\u6210 (${result.status})`, task.id);
+      } else {
+        logger.error(`\u5de5\u4f5c\u6d41\u6267\u884c\u5931\u8d25: ${result.error}`, task.id);
+      }
+    })
+    .catch((err) => {
+      runningWorkflows.delete(task.id);
+      logger.error(`\u5de5\u4f5c\u6d41\u5f02\u5e38: ${err.message}`, task.id);
+    });
+}
+
 router.post('/tasks/:id/start', async (req, res) => {
   try {
     await ensureDbInit();
 
-    const { id } = req.params;
-    const task = taskOps.get(id);
-
+    const task = taskOps.get(req.params.id);
     if (!task) {
-      return res.status(404).json({ error: '任务不存在' });
+      return res.status(404).json({ error: '\u4efb\u52a1\u4e0d\u5b58\u5728' });
     }
 
-    if (task.status === 'processing') {
-      return res.status(400).json({ error: '任务正在处理中' });
+    if (task.status === 'processing' || runningWorkflows.has(task.id)) {
+      return res.status(400).json({ error: '\u4efb\u52a1\u6b63\u5728\u5904\u7406\u4e2d' });
     }
 
-    if (task.status === 'completed') {
-      return res.status(400).json({ error: '任务已完成，请创建新任务' });
+    if (!['pending', 'partial'].includes(task.status)) {
+      return res.status(400).json({ error: '\u53ea\u80fd\u542f\u52a8\u7b49\u5f85\u4e2d\u6216\u90e8\u5206\u5b8c\u6210\u7684\u4efb\u52a1' });
     }
 
-    // 更新状态
-    taskOps.update(id, { status: 'processing' });
-
-    // 异步运行工作流
-    const workflowPromise = runWorkflow(id, task.video_path);
-    runningWorkflows.set(id, workflowPromise);
-
-    workflowPromise
-      .then(result => {
-        runningWorkflows.delete(id);
-        if (result.success) {
-          logger.success('工作流完成', id);
-        } else {
-          logger.error(`工作流失败: ${result.error}`, id);
-        }
-      })
-      .catch(err => {
-        runningWorkflows.delete(id);
-        logger.error(`工作流异常: ${err.message}`, id);
-      });
+    const mode = task.status === 'partial' ? 'resume' : 'full';
+    const startFromStep = task.status === 'partial' ? findResumeStepKey(task.id) : undefined;
+    await launchWorkflow(task, {
+      mode,
+      startFromStep
+    });
 
     res.json({
       success: true,
-      message: '工作流已启动',
-      taskId: id
+      message: mode === 'full' ? '\u5de5\u4f5c\u6d41\u5df2\u542f\u52a8' : '\u4efb\u52a1\u5df2\u7ee7\u7eed',
+      taskId: task.id
     });
   } catch (err) {
-    logger.error(`启动工作流失败: ${err.message}`);
+    logger.error(`\u542f\u52a8\u5de5\u4f5c\u6d41\u5931\u8d25: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });
 
-/**
- * GET /api/tasks/:id/status
- * 查询任务进度
- */
+router.post('/tasks/:id/execute', async (req, res) => {
+  try {
+    await ensureDbInit();
+
+    const task = taskOps.get(req.params.id);
+    if (!task) {
+      return res.status(404).json({ error: '\u4efb\u52a1\u4e0d\u5b58\u5728' });
+    }
+
+    if (task.status === 'processing' || runningWorkflows.has(task.id)) {
+      return res.status(400).json({ error: '\u4efb\u52a1\u6b63\u5728\u5904\u7406\u4e2d' });
+    }
+
+    const mode = String(req.body?.mode || 'resume');
+    const startFromStep = req.body?.startFromStep;
+    const endAtStep = req.body?.endAtStep ?? null;
+    const forceSteps = Array.isArray(req.body?.forceSteps) ? req.body.forceSteps : [];
+
+    if (!['full', 'resume', 'step_only'].includes(mode)) {
+      return res.status(400).json({ error: '\u4e0d\u652f\u6301\u7684 mode' });
+    }
+
+    if (mode !== 'full' && !startFromStep) {
+      return res.status(400).json({ error: '\u7f3a\u5c11 startFromStep' });
+    }
+
+    await launchWorkflow(task, {
+      mode,
+      startFromStep,
+      endAtStep,
+      forceSteps
+    });
+
+    res.json({
+      success: true,
+      message: '\u6267\u884c\u8bf7\u6c42\u5df2\u63d0\u4ea4',
+      taskId: task.id
+    });
+  } catch (err) {
+    logger.error(`\u6267\u884c\u4efb\u52a1\u5931\u8d25: ${err.message}`);
+    res.status(400).json({ error: err.message });
+  }
+});
+
 router.get('/tasks/:id/status', async (req, res) => {
   try {
     await ensureDbInit();
 
-    const { id } = req.params;
-    const task = taskOps.get(id);
-
+    const task = taskOps.get(req.params.id);
     if (!task) {
-      return res.status(404).json({ error: '任务不存在' });
+      return res.status(404).json({ error: '\u4efb\u52a1\u4e0d\u5b58\u5728' });
     }
 
-    const steps = stepOps.getByTask(id);
+    if (task.state_path && task.work_dir) {
+      await ensureWorkflowState(task);
+    }
 
+    const steps = stepOps.getByTask(task.id);
     res.json({
       success: true,
-      task: {
-        id: task.id,
-        videoName: task.video_name,
-        status: task.status,
-        currentStep: task.current_step,
-        progress: task.progress,
-        errorMessage: task.error_message,
-        createdAt: task.created_at,
-        updatedAt: task.updated_at
-      },
-      steps: steps.map(step => ({
-        name: step.step_name,
-        order: step.step_order,
-        status: step.status,
-        outputPath: step.output_path,
-        errorMessage: step.error_message,
-        startedAt: step.started_at,
-        completedAt: step.completed_at
-      }))
+      task: serializeTask(task),
+      steps: serializeSteps(task, steps)
     });
   } catch (err) {
-    logger.error(`查询任务状态失败: ${err.message}`);
+    logger.error(`\u67e5\u8be2\u4efb\u52a1\u72b6\u6001\u5931\u8d25: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });
 
-/**
- * POST /api/tasks/:id/cancel
- * 取消任务
- */
 router.post('/tasks/:id/cancel', async (req, res) => {
   try {
     await ensureDbInit();
 
-    const { id } = req.params;
-    const task = taskOps.get(id);
-
+    const task = taskOps.get(req.params.id);
     if (!task) {
-      return res.status(404).json({ error: '任务不存在' });
+      return res.status(404).json({ error: '\u4efb\u52a1\u4e0d\u5b58\u5728' });
     }
 
     if (task.status !== 'processing') {
-      return res.status(400).json({ error: '只能取消处理中的任务' });
+      return res.status(400).json({ error: '\u53ea\u80fd\u53d6\u6d88\u5904\u7406\u4e2d\u7684\u4efb\u52a1' });
     }
 
-    // 更新状态
-    taskOps.update(id, {
+    taskOps.update(task.id, {
       status: 'failed',
-      error_message: '用户取消'
+      error_message: '\u7528\u6237\u53d6\u6d88'
     });
 
-    logger.info(`任务已取消: ${id}`);
-
+    logger.info(`\u4efb\u52a1\u5df2\u53d6\u6d88 ${task.id}`);
     res.json({
       success: true,
-      message: '任务已取消'
+      message: '\u4efb\u52a1\u5df2\u53d6\u6d88'
     });
   } catch (err) {
-    logger.error(`取消任务失败: ${err.message}`);
+    logger.error(`\u53d6\u6d88\u4efb\u52a1\u5931\u8d25: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });
 
-/**
- * POST /api/tasks/:id/retry
- * 重试失败的任务
- */
 router.post('/tasks/:id/retry', async (req, res) => {
   try {
     await ensureDbInit();
 
-    const { id } = req.params;
-    const task = taskOps.get(id);
-
+    const task = taskOps.get(req.params.id);
     if (!task) {
-      return res.status(404).json({ error: '任务不存在' });
+      return res.status(404).json({ error: '\u4efb\u52a1\u4e0d\u5b58\u5728' });
     }
 
-    if (task.status !== 'failed') {
-      return res.status(400).json({ error: '只能重试失败的任务' });
+    if (task.status === 'processing' || runningWorkflows.has(task.id)) {
+      return res.status(400).json({ error: '\u4efb\u52a1\u6b63\u5728\u5904\u7406\u4e2d' });
     }
 
-    // 重置状态
-    taskOps.update(id, {
-      status: 'pending',
-      progress: 0,
-      current_step: null,
-      error_message: null
+    if (!['failed', 'partial'].includes(task.status)) {
+      return res.status(400).json({ error: '\u53ea\u80fd\u91cd\u8bd5\u5931\u8d25\u6216\u90e8\u5206\u5b8c\u6210\u7684\u4efb\u52a1' });
+    }
+
+    const startFromStep = findResumeStepKey(task.id);
+    await launchWorkflow(task, {
+      mode: 'resume',
+      startFromStep
     });
-
-    // 重置步骤状态
-    const steps = stepOps.getByTask(id);
-    for (const step of steps) {
-      stepOps.update(step.id, {
-        status: 'pending',
-        output_path: null,
-        error_message: null,
-        started_at: null,
-        completed_at: null
-      });
-    }
-
-    // 异步运行工作流
-    const workflowPromise = runWorkflow(id, task.video_path);
-    runningWorkflows.set(id, workflowPromise);
-
-    workflowPromise
-      .then(result => {
-        runningWorkflows.delete(id);
-      })
-      .catch(err => {
-        runningWorkflows.delete(id);
-        logger.error(`重试失败: ${err.message}`, id);
-      });
 
     res.json({
       success: true,
-      message: '任务已重新启动',
-      taskId: id
+      message: '\u4efb\u52a1\u5df2\u91cd\u65b0\u542f\u52a8',
+      taskId: task.id,
+      startFromStep
     });
   } catch (err) {
-    logger.error(`重试任务失败: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    logger.error(`\u91cd\u8bd5\u4efb\u52a1\u5931\u8d25: ${err.message}`);
+    res.status(400).json({ error: err.message });
   }
 });
 

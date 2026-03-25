@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const config = require('../config');
 const logger = require('../utils/logger');
-const { listCosFiles, deleteFromCos } = require('./02_upload_cos');
+const { listCosFiles, deleteFromCos, COS_ROOT_PREFIX } = require('./02_upload_cos');
 
 /**
  * 获取一周前的时间戳
@@ -86,13 +86,14 @@ const cleanupCos = async (taskId = null) => {
   logger.step('清理COS文件', 'start', taskId);
 
   try {
-    const files = await listCosFiles('', taskId);
+    const files = await listCosFiles(COS_ROOT_PREFIX, taskId);
     const oneWeekAgo = getOneWeekAgo();
     let deletedCount = 0;
 
     for (const file of files) {
       // 检查目录名是否过期
-      const dirName = file.Key.split('/')[0];
+      const parts = String(file.Key || '').split('/');
+      const dirName = parts.length >= 3 ? parts[2] : parts[0];
       if (isDirectoryExpired(dirName)) {
         try {
           await deleteFromCos(file.Key, taskId);

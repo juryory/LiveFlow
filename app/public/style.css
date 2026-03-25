@@ -264,6 +264,11 @@ body {
   color: #991b1b;
 }
 
+.task-status.partial {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
 .task-info {
   display: flex;
   gap: 20px;
@@ -368,12 +373,21 @@ body {
 }
 
 .step-item {
-  display: flex;
-  align-items: center;
+  display: block;
   padding: 12px;
   border-radius: 6px;
   margin-bottom: 8px;
   background: #f9fafb;
+}
+
+.step-item.invalidated {
+  border: 1px dashed #c4b5fd;
+  background: #faf5ff;
+}
+
+.step-main {
+  display: flex;
+  align-items: flex-start;
 }
 
 .step-icon {
@@ -415,6 +429,60 @@ body {
 
 .step-name {
   flex: 1;
+}
+
+.step-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.step-header-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.step-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: #6b7280;
+  font-size: 0.9em;
+}
+
+.step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.btn.mini {
+  padding: 6px 12px;
+  font-size: 0.85em;
+}
+
+.step-invalidated {
+  color: #7c3aed;
+  font-weight: 600;
+}
+
+.task-detail p {
+  margin-bottom: 8px;
+}
+
+.detail-section-title {
+  margin-top: 20px;
+  margin-bottom: 12px;
+}
+
+.error {
+  color: #b91c1c;
+}
+
+.step-error {
+  margin-top: 8px;
 }
 
 /* 文件列表 */

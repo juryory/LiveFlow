@@ -1,82 +1,286 @@
-/**
- * AI模型配置
- * 支持多云厂商切换，所有配置从环境变量读取
- */
+const { settingsStore } = require('./settingsStore');
+const {
+  PROTOCOLS,
+  normalizeCapabilities,
+  normalizeModel,
+  normalizeSource,
+  toPublicSource,
+  invokeText,
+  invokeImage
+} = require('./aiProviderAdapters');
 
-// AI提供商配置
-const providers = {
-  tencent: {
-    authType: 'tencent',
-    // 腾讯云使用 SecretId 作为 Authorization header
-    getAuthHeader: (secretId) => `Bearer ${secretId}`
-  },
-  aliyun: {
-    authType: 'aliyun',
-    // 阿里云使用 API-Key 作为 Authorization header
-    getAuthHeader: (apiKey) => `Bearer ${apiKey}`
+const SETTINGS_SCHEMA_VERSION = 2;
+const MODEL_SOURCES_KEY = 'MODEL_SOURCES_JSON';
+const TASK_BINDINGS_KEY = 'TASK_MODEL_BINDINGS_JSON';
+
+const TASK_DEFINITIONS = [
+  { key: 'summary', label: '分段总结', capability: 'text' },
+  { key: 'timeline', label: '时间轴', capability: 'text' },
+  { key: 'clips', label: '短视频打点', capability: 'text' },
+  { key: 'article', label: '公众号文章', capability: 'text' },
+  { key: 'imageArticle', label: '生图文章', capability: 'text' },
+  { key: 'cover', label: '配图生成', capability: 'image' }
+];
+
+function safeParseJson(value, fallback) {
+  if (!value) return fallback;
+
+  try {
+    return JSON.parse(value);
+  } catch (err) {
+    return fallback;
   }
-};
+}
 
-/**
- * 获取模型配置
- * @param {string} prefix - 环境变量前缀 (MODEL_A, MODEL_B, MODEL_C)
- */
-const getModelConfig = (prefix) => {
-  const provider = process.env[`${prefix}_PROVIDER`] || 'tencent';
-  const model = process.env[`${prefix}_NAME`] || 'hunyuan-lite';
-  const baseUrl = process.env[`${prefix}_BASE_URL`] || 'https://api.hunyuan.cloud.tencent.com/v1';
+function getTaskDefinition(taskKey) {
+  return TASK_DEFINITIONS.find((item) => item.key === taskKey) || null;
+}
 
-  const providerConfig = providers[provider];
-  if (!providerConfig) {
-    throw new Error(`Unknown AI provider: ${provider}`);
+function modelSupportsReasoning(model) {
+  return Boolean(model?.supportsReasoning);
+}
+
+function sanitizeTaskBindings(inputBindings, sources) {
+  const sourceMap = new Map((sources || []).map((source) => [source.id, source]));
+  const normalized = {};
+
+  for (const task of TASK_DEFINITIONS) {
+    const binding = inputBindings?.[task.key];
+    if (!(binding && binding.sourceId && binding.modelId)) {
+      normalized[task.key] = null;
+      continue;
+    }
+
+    const source = sourceMap.get(String(binding.sourceId));
+    const model = source?.models?.find((item) => item.id === String(binding.modelId));
+    const reasoningMode = task.capability === 'text' && modelSupportsReasoning(model)
+      ? String(binding.reasoningMode || 'normal')
+      : 'normal';
+
+    normalized[task.key] = {
+      sourceId: String(binding.sourceId),
+      modelId: String(binding.modelId),
+      reasoningMode
+    };
+  }
+
+  return normalized;
+}
+
+function createMigratedSource(prefix, taskKeys, capability, legacyCredentialKey) {
+  const provider = settingsStore.get(`${prefix}_PROVIDER`, '');
+  const modelName = settingsStore.get(`${prefix}_NAME`, '');
+  const baseUrl = settingsStore.get(`${prefix}_BASE_URL`, '');
+
+  if (!provider || !modelName || !baseUrl) {
+    return null;
+  }
+
+  const sourceId = `${prefix.toLowerCase()}-source`;
+  const source = normalizeSource({
+    id: sourceId,
+    name: `${prefix} · ${modelName}`,
+    protocol: PROTOCOLS.OPENAI,
+    baseUrl,
+    apiKey: '',
+    advanced: {
+      legacyProvider: provider,
+      legacyCredentialKey
+    },
+    models: [
+      normalizeModel({
+        id: modelName,
+        label: modelName,
+        capabilities: [capability],
+        detectionSource: 'migration',
+        manualOverride: false,
+        lastTest: {
+          success: true,
+          message: '由旧版模型配置自动迁移',
+          testedAt: new Date().toISOString()
+        }
+      })
+    ],
+    lastConnectionTest: {
+      success: true,
+      message: '由旧版模型配置自动迁移',
+      testedAt: new Date().toISOString()
+    }
+  });
+
+  const bindings = {};
+  for (const taskKey of taskKeys) {
+    bindings[taskKey] = {
+      sourceId,
+      modelId: modelName
+    };
+  }
+
+  return { source, bindings };
+}
+
+function getLegacyCredentialKey(prefix) {
+  const provider = settingsStore.get(`${prefix}_PROVIDER`, 'tencent');
+  return provider === 'aliyun' ? 'ALIYUN_API_KEY' : 'TENCENT_SECRET_ID';
+}
+
+function migrateLegacySettings() {
+  const schemaVersion = Number(settingsStore.get('SETTINGS_SCHEMA_VERSION', 0)) || 0;
+  const existingSourcesRaw = settingsStore.get(MODEL_SOURCES_KEY, '');
+  const existingBindingsRaw = settingsStore.get(TASK_BINDINGS_KEY, '');
+
+  if (schemaVersion >= SETTINGS_SCHEMA_VERSION && existingSourcesRaw && existingBindingsRaw) {
+    return;
+  }
+
+  if (existingSourcesRaw && existingBindingsRaw) {
+    settingsStore.set('SETTINGS_SCHEMA_VERSION', SETTINGS_SCHEMA_VERSION);
+    return;
+  }
+
+  const migrated = [
+    createMigratedSource('MODEL_A', ['summary', 'timeline', 'clips'], 'text', getLegacyCredentialKey('MODEL_A')),
+    createMigratedSource('MODEL_B', ['article', 'imageArticle'], 'text', getLegacyCredentialKey('MODEL_B')),
+    createMigratedSource('MODEL_C', ['cover'], 'image', getLegacyCredentialKey('MODEL_C'))
+  ].filter(Boolean);
+
+  const sources = migrated.map((item) => item.source);
+  const bindings = migrated.reduce((acc, item) => ({ ...acc, ...item.bindings }), {});
+
+  settingsStore.setMany({
+    SETTINGS_SCHEMA_VERSION: SETTINGS_SCHEMA_VERSION,
+    [MODEL_SOURCES_KEY]: JSON.stringify(sources),
+    [TASK_BINDINGS_KEY]: JSON.stringify(bindings)
+  });
+}
+
+function getModelSources({ publicView = false } = {}) {
+  migrateLegacySettings();
+
+  const sources = safeParseJson(settingsStore.get(MODEL_SOURCES_KEY, '[]'), [])
+    .map((source) => normalizeSource(source))
+    .filter((source, index, list) => source.id && list.findIndex((item) => item.id === source.id) === index);
+
+  if (publicView) {
+    return sources.map((source) => toPublicSource(source));
+  }
+
+  return sources;
+}
+
+function saveModelSources(sources) {
+  const existingSources = new Map(getModelSources().map((item) => [item.id, item]));
+  const normalized = (Array.isArray(sources) ? sources : [])
+    .map((source) => normalizeSource(source, existingSources.get(source?.id)))
+    .filter((source, index, list) => source.id && list.findIndex((item) => item.id === source.id) === index);
+
+  settingsStore.setMany({
+    SETTINGS_SCHEMA_VERSION: SETTINGS_SCHEMA_VERSION,
+    [MODEL_SOURCES_KEY]: JSON.stringify(normalized)
+  });
+
+  return normalized;
+}
+
+function getTaskBindings() {
+  migrateLegacySettings();
+  const raw = safeParseJson(settingsStore.get(TASK_BINDINGS_KEY, '{}'), {});
+  return sanitizeTaskBindings(raw, getModelSources());
+}
+
+function saveTaskBindings(bindings) {
+  const input = bindings && typeof bindings === 'object' ? bindings : {};
+  const normalized = sanitizeTaskBindings(input, getModelSources());
+
+  settingsStore.setMany({
+    SETTINGS_SCHEMA_VERSION: SETTINGS_SCHEMA_VERSION,
+    [TASK_BINDINGS_KEY]: JSON.stringify(normalized)
+  });
+
+  return normalized;
+}
+
+function getTaskModel(taskKey) {
+  const taskDefinition = getTaskDefinition(taskKey);
+  if (!taskDefinition) {
+    throw new Error(`未知任务: ${taskKey}`);
+  }
+
+  const bindings = getTaskBindings();
+  const binding = bindings[taskKey];
+  if (!binding) {
+    throw new Error(`${taskDefinition.label}未绑定模型`);
+  }
+
+  const sources = getModelSources();
+  const source = sources.find((item) => item.id === binding.sourceId);
+  if (!source) {
+    throw new Error(`${taskDefinition.label}绑定的模型源不存在`);
+  }
+
+  const model = source.models.find((item) => item.id === binding.modelId);
+  if (!model) {
+    throw new Error(`${taskDefinition.label}绑定的模型不存在`);
+  }
+
+  if (!normalizeCapabilities(model.capabilities).includes(taskDefinition.capability)) {
+    throw new Error(`${taskDefinition.label}绑定的模型能力不匹配`);
   }
 
   return {
-    provider,
-    model,
-    baseUrl,
-    authType: providerConfig.authType
+    ...source,
+    sourceId: source.id,
+    sourceName: source.name,
+    model: model.id,
+    modelId: model.id,
+    modelLabel: model.label,
+    capabilities: normalizeCapabilities(model.capabilities),
+    lastTest: model.lastTest || null,
+    supportsReasoning: modelSupportsReasoning(model),
+    reasoningMode: String(binding.reasoningMode || 'normal')
   };
-};
+}
 
-// Model-A: 用于分段总结、时间轴、短视频打点
-const modelA = getModelConfig('MODEL_A');
+function validateWorkflowTaskModels() {
+  const errors = [];
 
-// Model-B: 用于公众号文章、生图文章
-const modelB = getModelConfig('MODEL_B');
-
-// Model-C: 用于生成配图（图片生成模型）
-const modelC = getModelConfig('MODEL_C');
-
-/**
- * 获取认证头
- * @param {string} provider - 提供商
- * @returns {object} 认证头对象
- */
-const getAuthHeaders = (provider) => {
-  const config = require('./index');
-  const providerConfig = providers[provider];
-
-  if (provider === 'tencent') {
-    return {
-      'Authorization': providerConfig.getAuthHeader(config.tencent.secretId),
-      'Content-Type': 'application/json'
-    };
-  } else if (provider === 'aliyun') {
-    return {
-      'Authorization': providerConfig.getAuthHeader(config.aliyun.apiKey),
-      'Content-Type': 'application/json'
-    };
+  for (const task of TASK_DEFINITIONS) {
+    try {
+      getTaskModel(task.key);
+    } catch (err) {
+      errors.push(err.message);
+    }
   }
 
-  return { 'Content-Type': 'application/json' };
-};
+  return errors;
+}
+
+async function invokeTaskText(taskKey, prompt, content, options = {}) {
+  const model = getTaskModel(taskKey);
+  return invokeText(model, model.modelId, prompt, content, {
+    reasoningMode: model.reasoningMode || 'normal',
+    ...options
+  });
+}
+
+async function invokeTaskImage(taskKey, prompt) {
+  const model = getTaskModel(taskKey);
+  return invokeImage(model, model.modelId, prompt);
+}
 
 module.exports = {
-  modelA,
-  modelB,
-  modelC,
-  providers,
-  getModelConfig,
-  getAuthHeaders
+  SETTINGS_SCHEMA_VERSION,
+  MODEL_SOURCES_KEY,
+  TASK_BINDINGS_KEY,
+  TASK_DEFINITIONS,
+  migrateLegacySettings,
+  getModelSources,
+  saveModelSources,
+  getTaskBindings,
+  saveTaskBindings,
+  getTaskDefinition,
+  getTaskModel,
+  validateWorkflowTaskModels,
+  invokeTaskText,
+  invokeTaskImage
 };

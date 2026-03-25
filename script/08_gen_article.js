@@ -1,47 +1,29 @@
-/**
- * 生成公众号文章
- * 基于分段总结生成公众号文章
- */
-
 const fs = require('fs');
 const path = require('path');
 const { callAI, loadPrompt } = require('./06_gen_summary');
-const aiConfig = require('../config/ai');
 const logger = require('../utils/logger');
 const { ensureDir } = require('../utils/helpers');
 
-/**
- * 生成公众号文章
- * @param {string} summaryPath - 分段总结文件路径
- * @param {string} outputPath - 输出文件路径
- * @param {string} taskId - 任务ID
- * @returns {Promise<string>} 生成的文章路径
- */
 const generateArticle = async (summaryPath, outputPath, taskId = null) => {
   logger.step('生成公众号文章', 'start', taskId);
 
-  // 加载提示词
   const prompt = loadPrompt('公众号文章提示词');
-
-  // 读取总结内容
   const summary = fs.readFileSync(summaryPath, 'utf8');
 
   logger.info(`读取总结文件: ${summaryPath}`, taskId);
-  logger.info(`开始生成文章...`, taskId);
+  logger.info(`公众号文章输入长度: ${summary.length} 字符`, taskId);
 
   try {
-    // 调用AI生成文章 (使用Model-B)
-    const article = await callAI(prompt, summary, aiConfig.modelB);
+    const article = await callAI(prompt, summary, 'article', {
+      streamToConsole: true,
+      streamLabel: '公众号文章流式输出',
+      taskId
+    });
 
-    // 确保输出目录存在
     ensureDir(path.dirname(outputPath));
-
-    // 保存文章
     fs.writeFileSync(outputPath, article, 'utf8');
-
     logger.step('生成公众号文章', 'complete', taskId);
-    logger.success(`已保存: ${outputPath}`, taskId);
-
+    logger.success(`已保存 ${outputPath}`, taskId);
     return outputPath;
   } catch (err) {
     logger.step('生成公众号文章', 'fail', taskId);
@@ -50,7 +32,6 @@ const generateArticle = async (summaryPath, outputPath, taskId = null) => {
   }
 };
 
-// 命令行调用
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.length < 2) {
@@ -58,15 +39,12 @@ if (require.main === module) {
     process.exit(1);
   }
 
-  const summaryPath = args[0];
-  const outputPath = args[1];
-
-  generateArticle(summaryPath, outputPath)
-    .then(path => {
-      console.log(`文章文件: ${path}`);
+  generateArticle(args[0], args[1])
+    .then((filePath) => {
+      console.log(`文章文件: ${filePath}`);
       process.exit(0);
     })
-    .catch(err => {
+    .catch((err) => {
       console.error(`错误: ${err.message}`);
       process.exit(1);
     });

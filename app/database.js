@@ -1,254 +1,524 @@
 /**
- * SQLite数据库初始化 (使用sql.js)
+ * SQLite database bootstrap and operations (sql.js).
  */
 
-const initSqlJs = require('sql.js');
-const path = require('path');
 const fs = require('fs');
+const path = require('path');
+const initSqlJs = require('sql.js');
 const config = require('../config');
 
 const DB_PATH = path.join(config.server.dataDir, 'liveflow.db');
 
-// 数据库实例
+const WORKFLOW_STEP_KEYS = [
+  'transcode',
+  'upload',
+  'asr',
+  'split_srt',
+  'merge_srt',
+  'summary_parts',
+  'summary_merge',
+  'article',
+  'image_article',
+  'cover',
+  'timeline',
+  'clips'
+];
+
 let db = null;
 let SQL = null;
 
-/**
- * 初始化数据库
- */
-const initDatabase = async () => {
+function rowsFromExec(result) {
+  if (!result || result.length === 0) {
+    return [];
+  }
+
+  const [{ columns, values }] = result;
+  return values.map((valueRow) => {
+    const row = {};
+    columns.forEach((column, index) => {
+      row[column] = valueRow[index];
+    });
+    return row;
+  });
+}
+
+function queryRows(sql, params = []) {
+  return rowsFromExec(db.exec(sql, params));
+}
+
+function queryFirst(sql, params = []) {
+  return queryRows(sql, params)[0] || null;
+}
+
+function saveDatabase() {
+  if (!db) return;
+  const data = db.export();
+  fs.writeFileSync(DB_PATH, Buffer.from(data));
+}
+
+function getCurrentTimestamp() {
+  return new Date().toISOString().replace('T', ' ').substring(0, 19);
+}
+
+function ensureDirectory(dirPath) {
+  if (!fs.existsSync(dirPath)) {
+    fs.mkdirSync(dirPath, { recursive: true });
+  }
+}
+
+function hasColumn(tableName, columnName) {
+  return queryRows(`PRAGMA table_info(${tableName})`).some((column) => column.name === columnName);
+}
+
+function ensureColumn(tableName, definition) {
+  const [columnName] = definition.split(/\s+/);
+  if (!hasColumn(tableName, columnName)) {
+    db.run(`ALTER TABLE ${tableName} ADD COLUMN ${definition}`);
+  }
+}
+
+function stepKeyFromOrder(stepOrder) {
+  if (typeof stepOrder !== 'number') return null;
+  return WORKFLOW_STEP_KEYS[stepOrder] || null;
+}
+
+function stepKeyFromRecord(step) {
+  if (step.step_key) {
+    return String(step.step_key);
+  }
+
+  const byOrder = stepKeyFromOrder(Number(step.step_order));
+  if (byOrder) {
+    return byOrder;
+  }
+
+  const name = String(step.step_name || '').toLowerCase();
+  const heuristics = [
+    ['transcode', ['transcode']],
+    ['upload', ['upload', 'cos']],
+    ['asr', ['asr']],
+    ['split_srt', ['split']],
+    ['merge_srt', ['merge']],
+    ['summary_parts', ['summary_parts', 'gensummary']],
+    ['summary_merge', ['summary_merge', 'mergesummary']],
+    ['article', ['article']],
+    ['image_article', ['imagearticle']],
+    ['cover', ['cover']],
+    ['timeline', ['timeline']],
+    ['clips', ['clips']]
+  ];
+
+  for (const [stepKey, patterns] of heuristics) {
+    if (patterns.some((pattern) => name.includes(pattern))) {
+      return stepKey;
+    }
+  }
+
+  return null;
+}
+
+function migrateTaskColumns() {
+  ensureColumn('tasks', 'work_dir TEXT');
+  ensureColumn('tasks', 'state_path TEXT');
+  ensureColumn('tasks', 'run_mode TEXT DEFAULT \'full\'');
+
+  const tasks = queryRows('SELECT id, video_path, work_dir, state_path, run_mode FROM tasks');
+  for (const task of tasks) {
+    const workDir = task.work_dir || path.dirname(String(task.video_path || ''));
+    const statePath = task.state_path || path.join(workDir, 'workflow-state.json');
+    const runMode = task.run_mode || 'full';
+
+    db.run(
+      `UPDATE tasks
+         SET work_dir = ?, state_path = ?, run_mode = ?
+       WHERE id = ?`,
+      [workDir, statePath, runMode, task.id]
+    );
+  }
+}
+
+function migrateStepColumns() {
+  ensureColumn('task_steps', 'step_key TEXT');
+  ensureColumn('task_steps', 'attempt_count INTEGER DEFAULT 0');
+
+  const steps = queryRows('SELECT * FROM task_steps ORDER BY task_id ASC, id DESC');
+  const grouped = new Map();
+
+  for (const step of steps) {
+    const stepKey = stepKeyFromRecord(step) || `legacy_${step.id}`;
+    const groupKey = `${step.task_id}:${stepKey}`;
+    if (!grouped.has(groupKey)) {
+      grouped.set(groupKey, []);
+    }
+    grouped.get(groupKey).push({ ...step, step_key: stepKey });
+  }
+
+  const keepIds = new Set();
+
+  for (const rows of grouped.values()) {
+    const keep = rows[0];
+    keepIds.add(Number(keep.id));
+
+    const attemptCount = Math.max(
+      ...rows.map((row) => Number(row.attempt_count) || 0),
+      rows.filter((row) => row.status !== 'pending' || row.started_at || row.completed_at).length
+    );
+
+    db.run(
+      `UPDATE task_steps
+         SET step_key = ?, attempt_count = ?
+       WHERE id = ?`,
+      [keep.step_key, attemptCount, keep.id]
+    );
+  }
+
+  for (const step of steps) {
+    if (!keepIds.has(Number(step.id))) {
+      db.run('DELETE FROM task_steps WHERE id = ?', [step.id]);
+      continue;
+    }
+
+    const stepKey = stepKeyFromRecord(step) || `legacy_${step.id}`;
+    db.run(
+      `UPDATE task_steps
+         SET step_key = COALESCE(step_key, ?),
+             attempt_count = COALESCE(attempt_count, 0)
+       WHERE id = ?`,
+      [stepKey, step.id]
+    );
+  }
+
+  db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_steps_task_key_unique ON task_steps(task_id, step_key)');
+}
+
+function reconcileInterruptedRuns() {
+  const updatedAt = getCurrentTimestamp();
+
+  db.run(
+    `UPDATE tasks
+        SET status = 'partial',
+            run_mode = COALESCE(run_mode, 'resume'),
+            error_message = CASE
+              WHEN error_message IS NULL OR error_message = '' THEN '服务重启后中断，可从当前步骤继续'
+              ELSE error_message
+            END,
+            updated_at = ?
+      WHERE status = 'processing'`,
+    [updatedAt]
+  );
+
+  db.run(
+    `UPDATE task_steps
+        SET status = 'pending',
+            output_path = NULL,
+            error_message = CASE
+              WHEN error_message IS NULL OR error_message = '' THEN '服务重启后中断，等待续跑'
+              ELSE error_message
+            END,
+            started_at = NULL,
+            completed_at = NULL
+      WHERE status = 'running'`
+  );
+}
+
+async function initDatabase() {
   if (db) return db;
 
   SQL = await initSqlJs();
+  ensureDirectory(config.server.dataDir);
 
-  // 确保数据目录存在
-  if (!fs.existsSync(config.server.dataDir)) {
-    fs.mkdirSync(config.server.dataDir, { recursive: true });
-  }
-
-  // 尝试加载现有数据库
   if (fs.existsSync(DB_PATH)) {
-    const buffer = fs.readFileSync(DB_PATH);
-    db = new SQL.Database(buffer);
+    db = new SQL.Database(fs.readFileSync(DB_PATH));
   } else {
     db = new SQL.Database();
   }
 
-  // 创建任务表
   db.run(`
     CREATE TABLE IF NOT EXISTS tasks (
       id TEXT PRIMARY KEY,
       video_name TEXT,
       video_path TEXT,
+      work_dir TEXT,
+      state_path TEXT,
       status TEXT DEFAULT 'pending',
       current_step TEXT,
       progress INTEGER DEFAULT 0,
       error_message TEXT,
+      run_mode TEXT DEFAULT 'full',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
 
-  // 创建步骤详情表
   db.run(`
     CREATE TABLE IF NOT EXISTS task_steps (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       task_id TEXT,
+      step_key TEXT,
       step_name TEXT,
       step_order INTEGER,
       status TEXT DEFAULT 'pending',
       output_path TEXT,
       error_message TEXT,
+      attempt_count INTEGER DEFAULT 0,
       started_at DATETIME,
       completed_at DATETIME,
       FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
     )
   `);
 
-  // 创建索引
-  db.run(`CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)`);
-  db.run(`CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at)`);
-  db.run(`CREATE INDEX IF NOT EXISTS idx_steps_task ON task_steps(task_id)`);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
 
+  db.run('CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_steps_task ON task_steps(task_id)');
+
+  migrateTaskColumns();
+  migrateStepColumns();
+  reconcileInterruptedRuns();
   saveDatabase();
 
   return db;
-};
+}
 
-/**
- * 保存数据库到文件
- */
-const saveDatabase = () => {
-  if (db) {
-    const data = db.export();
-    const buffer = Buffer.from(data);
-    fs.writeFileSync(DB_PATH, buffer);
-  }
-};
-
-/**
- * 获取当前时间字符串
- */
-const getCurrentTimestamp = () => {
-  return new Date().toISOString().replace('T', ' ').substring(0, 19);
-};
-
-/**
- * 任务相关操作
- */
 const taskOps = {
-  create: (id, videoName, videoPath) => {
+  create(id, videoName, videoPath, extra = {}) {
     const createdAt = getCurrentTimestamp();
+    const workDir = extra.workDir || path.dirname(videoPath);
+    const statePath = extra.statePath || path.join(workDir, 'workflow-state.json');
+    const runMode = extra.runMode || 'full';
+
     db.run(
-      `INSERT INTO tasks (id, video_name, video_path, status, created_at, updated_at)
-       VALUES (?, ?, ?, 'pending', ?, ?)`,
-      [id, videoName, videoPath, createdAt, createdAt]
+      `INSERT INTO tasks (
+        id,
+        video_name,
+        video_path,
+        work_dir,
+        state_path,
+        status,
+        run_mode,
+        created_at,
+        updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+      [id, videoName, videoPath, workDir, statePath, runMode, createdAt, createdAt]
     );
     saveDatabase();
     return id;
   },
 
-  get: (id) => {
-    const result = db.exec('SELECT * FROM tasks WHERE id = ?', [id]);
-    if (result.length === 0 || result[0].values.length === 0) return null;
-
-    const columns = result[0].columns;
-    const values = result[0].values[0];
-    const task = {};
-    columns.forEach((col, i) => task[col] = values[i]);
-    return task;
+  get(id) {
+    return queryFirst('SELECT * FROM tasks WHERE id = ?', [id]);
   },
 
-  getAll: (limit = 50, offset = 0) => {
-    const result = db.exec(
-      `SELECT * FROM tasks ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+  getAll(limit = 50, offset = 0) {
+    return queryRows(
+      'SELECT * FROM tasks ORDER BY created_at DESC LIMIT ? OFFSET ?',
       [limit, offset]
     );
-    if (result.length === 0) return [];
-
-    const columns = result[0].columns;
-    return result[0].values.map(values => {
-      const task = {};
-      columns.forEach((col, i) => task[col] = values[i]);
-      return task;
-    });
   },
 
-  update: (id, updates) => {
-    updates.updated_at = getCurrentTimestamp();
-    const fields = Object.keys(updates).map(k => `${k} = ?`).join(', ');
-    const values = [...Object.values(updates), id];
+  update(id, updates) {
+    const payload = { ...updates, updated_at: getCurrentTimestamp() };
+    const keys = Object.keys(payload);
+    if (keys.length === 0) return;
+
+    const fields = keys.map((key) => `${key} = ?`).join(', ');
+    const values = [...keys.map((key) => payload[key]), id];
     db.run(`UPDATE tasks SET ${fields} WHERE id = ?`, values);
     saveDatabase();
   },
 
-  updateProgress: (id, step, progress) => {
-    const updatedAt = getCurrentTimestamp();
+  updateProgress(id, step, progress) {
     db.run(
-      `UPDATE tasks SET current_step = ?, progress = ?, updated_at = ? WHERE id = ?`,
-      [step, progress, updatedAt, id]
+      `UPDATE tasks
+          SET current_step = ?, progress = ?, updated_at = ?
+        WHERE id = ?`,
+      [step, progress, getCurrentTimestamp(), id]
     );
     saveDatabase();
   },
 
-  delete: (id) => {
-    // 先删除关联的步骤
+  delete(id) {
     db.run('DELETE FROM task_steps WHERE task_id = ?', [id]);
     db.run('DELETE FROM tasks WHERE id = ?', [id]);
     saveDatabase();
   }
 };
 
-/**
- * 步骤相关操作
- */
 const stepOps = {
-  create: (taskId, stepName, stepOrder) => {
-    const result = db.run(
-      `INSERT INTO task_steps (task_id, step_name, step_order, status) VALUES (?, ?, ?, 'pending')`,
-      [taskId, stepName, stepOrder]
+  create(taskId, stepName, stepOrder, stepKey = null) {
+    const resolvedKey = stepKey || stepKeyFromOrder(stepOrder) || `legacy_${taskId}_${stepOrder}`;
+    db.run(
+      `INSERT INTO task_steps (
+        task_id,
+        step_key,
+        step_name,
+        step_order,
+        status,
+        attempt_count
+      ) VALUES (?, ?, ?, ?, 'pending', 0)
+      ON CONFLICT(task_id, step_key)
+      DO UPDATE SET
+        step_name = excluded.step_name,
+        step_order = excluded.step_order`,
+      [taskId, resolvedKey, stepName, stepOrder]
     );
     saveDatabase();
-    return result.lastInsertRowid || db.exec('SELECT last_insert_rowid() as id')[0].values[0][0];
+    return this.getByTaskKey(taskId, resolvedKey);
   },
 
-  get: (id) => {
-    const result = db.exec('SELECT * FROM task_steps WHERE id = ?', [id]);
-    if (result.length === 0 || result[0].values.length === 0) return null;
-
-    const columns = result[0].columns;
-    const values = result[0].values[0];
-    const step = {};
-    columns.forEach((col, i) => step[col] = values[i]);
-    return step;
+  ensureForTask(taskId, stepDefinitions) {
+    for (const step of stepDefinitions) {
+      this.create(taskId, step.name, step.order, step.key);
+    }
+    return this.getByTask(taskId);
   },
 
-  getByTask: (taskId) => {
-    const result = db.exec(
-      `SELECT * FROM task_steps WHERE task_id = ? ORDER BY step_order`,
+  get(id) {
+    return queryFirst('SELECT * FROM task_steps WHERE id = ?', [id]);
+  },
+
+  getByTask(taskId) {
+    return queryRows(
+      'SELECT * FROM task_steps WHERE task_id = ? ORDER BY step_order ASC, id ASC',
       [taskId]
     );
-    if (result.length === 0) return [];
-
-    const columns = result[0].columns;
-    return result[0].values.map(values => {
-      const step = {};
-      columns.forEach((col, i) => step[col] = values[i]);
-      return step;
-    });
   },
 
-  update: (id, updates) => {
-    const fields = Object.keys(updates).map(k => `${k} = ?`).join(', ');
-    const values = [...Object.values(updates), id];
+  getByTaskKey(taskId, stepKey) {
+    return queryFirst(
+      'SELECT * FROM task_steps WHERE task_id = ? AND step_key = ?',
+      [taskId, stepKey]
+    );
+  },
+
+  update(id, updates) {
+    const keys = Object.keys(updates);
+    if (keys.length === 0) return;
+
+    const fields = keys.map((key) => `${key} = ?`).join(', ');
+    const values = [...keys.map((key) => updates[key]), id];
     db.run(`UPDATE task_steps SET ${fields} WHERE id = ?`, values);
     saveDatabase();
   },
 
-  start: (id) => {
-    const startedAt = getCurrentTimestamp();
+  resetByTaskKeys(taskId, stepKeys) {
+    const keys = Array.from(new Set((stepKeys || []).filter(Boolean)));
+    if (keys.length === 0) return;
+
+    const placeholders = keys.map(() => '?').join(', ');
     db.run(
-      `UPDATE task_steps SET status = 'running', started_at = ? WHERE id = ?`,
-      [startedAt, id]
+      `UPDATE task_steps
+          SET status = 'pending',
+              output_path = NULL,
+              error_message = NULL,
+              started_at = NULL,
+              completed_at = NULL
+        WHERE task_id = ?
+          AND step_key IN (${placeholders})`,
+      [taskId, ...keys]
     );
     saveDatabase();
   },
 
-  complete: (id, outputPath = null) => {
-    const completedAt = getCurrentTimestamp();
+  start(id) {
     db.run(
-      `UPDATE task_steps SET status = 'completed', output_path = ?, completed_at = ? WHERE id = ?`,
-      [outputPath, completedAt, id]
+      `UPDATE task_steps
+          SET status = 'running',
+              error_message = NULL,
+              started_at = ?,
+              completed_at = NULL,
+              attempt_count = COALESCE(attempt_count, 0) + 1
+        WHERE id = ?`,
+      [getCurrentTimestamp(), id]
     );
     saveDatabase();
   },
 
-  fail: (id, errorMessage) => {
-    const completedAt = getCurrentTimestamp();
+  complete(id, outputPath = null) {
     db.run(
-      `UPDATE task_steps SET status = 'failed', error_message = ?, completed_at = ? WHERE id = ?`,
-      [errorMessage, completedAt, id]
+      `UPDATE task_steps
+          SET status = 'completed',
+              output_path = ?,
+              error_message = NULL,
+              completed_at = ?
+        WHERE id = ?`,
+      [outputPath, getCurrentTimestamp(), id]
+    );
+    saveDatabase();
+  },
+
+  fail(id, errorMessage) {
+    db.run(
+      `UPDATE task_steps
+          SET status = 'failed',
+              error_message = ?,
+              completed_at = ?
+        WHERE id = ?`,
+      [errorMessage, getCurrentTimestamp(), id]
     );
     saveDatabase();
   }
 };
 
-/**
- * 关闭数据库
- */
-const closeDatabase = () => {
-  if (db) {
+const settingsOps = {
+  getAll() {
+    const rows = queryRows('SELECT key, value FROM settings');
+    return rows.reduce((acc, row) => {
+      acc[row.key] = row.value;
+      return acc;
+    }, {});
+  },
+
+  set(key, value) {
+    const updatedAt = getCurrentTimestamp();
+    db.run(
+      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE
+         SET value = excluded.value,
+             updated_at = excluded.updated_at`,
+      [key, value === null || value === undefined ? null : String(value), updatedAt]
+    );
     saveDatabase();
-    db.close();
-    db = null;
+  },
+
+  setMany(obj) {
+    const updatedAt = getCurrentTimestamp();
+    for (const [key, value] of Object.entries(obj)) {
+      db.run(
+        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE
+           SET value = excluded.value,
+               updated_at = excluded.updated_at`,
+        [key, value === null || value === undefined ? null : String(value), updatedAt]
+      );
+    }
+    saveDatabase();
   }
 };
+
+function closeDatabase() {
+  if (!db) return;
+  saveDatabase();
+  db.close();
+  db = null;
+}
 
 module.exports = {
+  WORKFLOW_STEP_KEYS,
   initDatabase,
   saveDatabase,
   closeDatabase,
   taskOps,
   stepOps,
+  settingsOps,
+  getCurrentTimestamp,
   getDb: () => db
 };

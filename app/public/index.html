@@ -10,8 +10,13 @@
   <div class="container">
     <!-- 头部 -->
     <header class="header">
-      <h1>LiveFlow</h1>
-      <p class="subtitle">直播视频处理系统 - 自动生成公众号文章</p>
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+        <div>
+          <h1>LiveFlow</h1>
+          <p class="subtitle">直播视频处理系统 - 自动生成公众号文章</p>
+        </div>
+        <a href="/settings.html" style="color:#6b7280;font-size:1.4em;text-decoration:none;padding:8px;" title="系统设置">&#9881;</a>
+      </div>
     </header>
 
     <!-- 上传区域 -->
@@ -33,7 +38,7 @@
             <p>拖拽视频文件到这里，或点击选择文件</p>
             <p class="hint">支持 MP4, MOV, AVI, MKV 格式，最大 2GB</p>
           </div>
-          <input type="file" id="file-input" accept=".mp4,.mov,.avi,.mkv,.flv,.wmv" hidden>
+          <input type="file" id="file-input" accept=".mp4,.mov,.avi,.mkv,.flv,.wmv,.mp3,.wav,.m4a,.aac,.flac,.ogg,audio/*,video/*" hidden>
         </div>
       </div>
 

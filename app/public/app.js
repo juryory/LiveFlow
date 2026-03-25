@@ -1,15 +1,13 @@
 /**
- * LiveFlow 前端逻辑
+ * LiveFlow frontend app logic.
  */
 
-// API基础路径
 const API_BASE = '/api';
 
-// 状态
 let tasks = [];
 let refreshInterval = null;
+let currentTaskDetailId = null;
 
-// DOM元素
 const dropzone = document.getElementById('dropzone');
 const fileInput = document.getElementById('file-input');
 const urlInput = document.getElementById('url-input');
@@ -19,7 +17,6 @@ const taskModal = document.getElementById('task-modal');
 const filesModal = document.getElementById('files-modal');
 const contentModal = document.getElementById('content-modal');
 
-// 初始化
 document.addEventListener('DOMContentLoaded', () => {
   initTabs();
   initDropzone();
@@ -29,50 +26,37 @@ document.addEventListener('DOMContentLoaded', () => {
   startAutoRefresh();
 });
 
-/**
- * 初始化标签页
- */
 function initTabs() {
-  const tabBtns = document.querySelectorAll('.tab-btn');
+  const tabButtons = document.querySelectorAll('.tab-btn');
   const tabContents = document.querySelectorAll('.tab-content');
 
-  tabBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const tab = btn.dataset.tab;
-
-      tabBtns.forEach(b => b.classList.remove('active'));
-      tabContents.forEach(c => c.classList.remove('active'));
-
-      btn.classList.add('active');
+  tabButtons.forEach((button) => {
+    button.addEventListener('click', () => {
+      const tab = button.dataset.tab;
+      tabButtons.forEach((item) => item.classList.remove('active'));
+      tabContents.forEach((item) => item.classList.remove('active'));
+      button.classList.add('active');
       document.getElementById(`${tab}-tab`).classList.add('active');
     });
   });
 }
 
-/**
- * 初始化拖拽上传
- */
 function initDropzone() {
   dropzone.addEventListener('click', () => fileInput.click());
-
-  dropzone.addEventListener('dragover', (e) => {
-    e.preventDefault();
+  dropzone.addEventListener('dragover', (event) => {
+    event.preventDefault();
     dropzone.classList.add('dragover');
   });
-
   dropzone.addEventListener('dragleave', () => {
     dropzone.classList.remove('dragover');
   });
-
-  dropzone.addEventListener('drop', (e) => {
-    e.preventDefault();
+  dropzone.addEventListener('drop', (event) => {
+    event.preventDefault();
     dropzone.classList.remove('dragover');
-    const files = e.dataTransfer.files;
-    if (files.length > 0) {
-      uploadFile(files[0]);
+    if (event.dataTransfer.files.length > 0) {
+      uploadFile(event.dataTransfer.files[0]);
     }
   });
-
   fileInput.addEventListener('change', () => {
     if (fileInput.files.length > 0) {
       uploadFile(fileInput.files[0]);
@@ -80,460 +64,474 @@ function initDropzone() {
   });
 }
 
-/**
- * 上传文件
- */
-async function uploadFile(file) {
-  const formData = new FormData();
-  formData.append('video', file);
-
-  try {
-    showLoading('正在上传...');
-    const response = await fetch(`${API_BASE}/upload`, {
-      method: 'POST',
-      body: formData
-    });
-
-    const data = await response.json();
-
-    if (data.success) {
-      showSuccess('上传成功');
-      loadTasks();
-      startWorkflow(data.taskId);
-    } else {
-      showError(data.error || '上传失败');
-    }
-  } catch (err) {
-    showError('上传失败: ' + err.message);
-  } finally {
-    hideLoading();
-  }
-}
-
-/**
- * 初始化URL下载
- */
 function initUrlUpload() {
   urlBtn.addEventListener('click', downloadFromUrl);
-  urlInput.addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') downloadFromUrl();
+  urlInput.addEventListener('keypress', (event) => {
+    if (event.key === 'Enter') {
+      downloadFromUrl();
+    }
   });
 }
 
-/**
- * 从URL下载
- */
-async function downloadFromUrl() {
-  const url = urlInput.value.trim();
-  if (!url) {
-    showError('请输入URL');
-    return;
-  }
-
-  try {
-    showLoading('正在下载...');
-    const response = await fetch(`${API_BASE}/url`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
-    });
-
-    const data = await response.json();
-
-    if (data.success) {
-      showSuccess('下载成功');
-      urlInput.value = '';
-      loadTasks();
-      startWorkflow(data.taskId);
-    } else {
-      showError(data.error || '下载失败');
-    }
-  } catch (err) {
-    showError('下载失败: ' + err.message);
-  } finally {
-    hideLoading();
-  }
-}
-
-/**
- * 启动工作流
- */
-async function startWorkflow(taskId) {
-  try {
-    const response = await fetch(`${API_BASE}/tasks/${taskId}/start`, {
-      method: 'POST'
-    });
-    const data = await response.json();
-
-    if (data.success) {
-      showSuccess('工作流已启动');
-      loadTasks();
-    } else {
-      showError(data.error || '启动失败');
-    }
-  } catch (err) {
-    showError('启动失败: ' + err.message);
-  }
-}
-
-/**
- * 加载任务列表
- */
-async function loadTasks() {
-  try {
-    const response = await fetch(`${API_BASE}/tasks`);
-    const data = await response.json();
-
-    if (data.success) {
-      tasks = data.tasks;
-      renderTasks();
-    }
-  } catch (err) {
-    console.error('加载任务失败:', err);
-  }
-}
-
-/**
- * 渲染任务列表
- */
-function renderTasks() {
-  if (tasks.length === 0) {
-    tasksList.innerHTML = '<p class="empty-message">暂无任务</p>';
-    return;
-  }
-
-  tasksList.innerHTML = tasks.map(task => {
-    const statusClass = task.status;
-    const statusText = getStatusText(task.status);
-    const progress = task.progress || 0;
-
-    return `
-      <div class="task-card" data-id="${task.id}">
-        <div class="task-header">
-          <span class="task-name">${escapeHtml(task.video_name)}</span>
-          <span class="task-status ${statusClass}">${statusText}</span>
-        </div>
-        <div class="task-info">
-          <span>创建时间: ${formatTime(task.created_at)}</span>
-          ${task.current_step ? `<span>当前步骤: ${task.current_step}</span>` : ''}
-        </div>
-        <div class="task-progress">
-          <div class="progress-bar">
-            <div class="progress-fill" style="width: ${progress}%"></div>
-          </div>
-        </div>
-        <div class="task-actions">
-          <button class="btn secondary" onclick="showTaskDetail('${task.id}')">详情</button>
-          ${task.status === 'completed' ? `<button class="btn primary" onclick="showFiles('${task.id}')">文件</button>` : ''}
-          ${task.status === 'pending' ? `<button class="btn success" onclick="startWorkflow('${task.id}')">启动</button>` : ''}
-          ${task.status === 'failed' ? `<button class="btn primary" onclick="retryTask('${task.id}')">重试</button>` : ''}
-          ${task.status === 'processing' ? `<button class="btn danger" onclick="cancelTask('${task.id}')">取消</button>` : ''}
-          <button class="btn danger" onclick="deleteTask('${task.id}')">删除</button>
-        </div>
-      </div>
-    `;
-  }).join('');
-}
-
-/**
- * 显示任务详情
- */
-async function showTaskDetail(taskId) {
-  try {
-    const response = await fetch(`${API_BASE}/tasks/${taskId}/status`);
-    const data = await response.json();
-
-    if (data.success) {
-      const { task, steps } = data;
-
-      const modalBody = document.getElementById('modal-body');
-      modalBody.innerHTML = `
-        <div class="task-detail">
-          <p><strong>视频名称:</strong> ${escapeHtml(task.videoName)}</p>
-          <p><strong>状态:</strong> <span class="task-status ${task.status}">${getStatusText(task.status)}</span></p>
-          <p><strong>进度:</strong> ${task.progress}%</p>
-          ${task.errorMessage ? `<p class="error"><strong>错误:</strong> ${escapeHtml(task.errorMessage)}</p>` : ''}
-          <p><strong>创建时间:</strong> ${formatTime(task.createdAt)}</p>
-          <p><strong>更新时间:</strong> ${formatTime(task.updatedAt)}</p>
-        </div>
-        <h4 style="margin-top: 20px;">处理步骤</h4>
-        <ul class="steps-list">
-          ${steps.map(step => `
-            <li class="step-item">
-              <span class="step-icon ${step.status}">${getStepIcon(step.status)}</span>
-              <span class="step-name">${step.name}</span>
-              <span class="step-status ${step.status}">${getStatusText(step.status)}</span>
-            </li>
-          `).join('')}
-        </ul>
-      `;
-
-      document.getElementById('modal-title').textContent = '任务详情';
-      taskModal.classList.add('active');
-    }
-  } catch (err) {
-    showError('获取详情失败: ' + err.message);
-  }
-}
-
-/**
- * 显示文件列表
- */
-async function showFiles(taskId) {
-  try {
-    const response = await fetch(`${API_BASE}/files`);
-    const data = await response.json();
-
-    if (data.success) {
-      // 找到对应的文件夹
-      const task = tasks.find(t => t.id === taskId);
-      const folder = data.folders.find(f => {
-        // 根据时间戳匹配
-        return task && f.name.startsWith(task.id.substring(0, 8));
-      });
-
-      if (!folder) {
-        showError('未找到对应的文件夹');
-        return;
-      }
-
-      const filesBody = document.getElementById('files-body');
-      filesBody.innerHTML = `
-        <p><strong>文件夹:</strong> ${folder.name}</p>
-        <ul class="file-list">
-          ${folder.files.map(file => `
-            <li class="file-item" onclick="showFileContent('${folder.name}', '${file.name}')">
-              <span class="file-icon">${getFileIcon(file.name)}</span>
-              <span class="file-name">${escapeHtml(file.name)}</span>
-              ${file.type === 'file' ? `<span class="file-size">${formatSize(getFileSize(folder.name, file.name))}</span>` : ''}
-            </li>
-          `).join('')}
-        </ul>
-      `;
-
-      filesModal.classList.add('active');
-    }
-  } catch (err) {
-    showError('获取文件列表失败: ' + err.message);
-  }
-}
-
-/**
- * 显示文件内容
- */
-async function showFileContent(folder, filename) {
-  try {
-    const response = await fetch(`${API_BASE}/files/${folder}/${filename}`);
-    const data = await response.json();
-
-    if (data.success) {
-      if (data.isDirectory) {
-        // 显示目录内容
-        const filesBody = document.getElementById('files-body');
-        filesBody.innerHTML = `
-          <p><strong>路径:</strong> ${data.path}</p>
-          <ul class="file-list">
-            ${data.items.map(item => `
-              <li class="file-item" onclick="showFileContent('${folder}', '${item.name}')">
-                <span class="file-icon">${getFileIcon(item.name)}</span>
-                <span class="file-name">${escapeHtml(item.name)}</span>
-              </li>
-            `).join('')}
-          </ul>
-        `;
-      } else if (data.content) {
-        // 显示文本内容
-        document.getElementById('content-title').textContent = data.name;
-        document.getElementById('content-body').innerHTML = `
-          <pre class="file-content">${escapeHtml(data.content)}</pre>
-        `;
-        contentModal.classList.add('active');
-      } else if (data.downloadUrl) {
-        // 下载文件
-        window.open(data.downloadUrl, '_blank');
-      }
-    }
-  } catch (err) {
-    showError('获取文件内容失败: ' + err.message);
-  }
-}
-
-/**
- * 重试任务
- */
-async function retryTask(taskId) {
-  try {
-    const response = await fetch(`${API_BASE}/tasks/${taskId}/retry`, {
-      method: 'POST'
-    });
-    const data = await response.json();
-
-    if (data.success) {
-      showSuccess('任务已重新启动');
-      loadTasks();
-    } else {
-      showError(data.error || '重试失败');
-    }
-  } catch (err) {
-    showError('重试失败: ' + err.message);
-  }
-}
-
-/**
- * 取消任务
- */
-async function cancelTask(taskId) {
-  if (!confirm('确定要取消这个任务吗？')) return;
-
-  try {
-    const response = await fetch(`${API_BASE}/tasks/${taskId}/cancel`, {
-      method: 'POST'
-    });
-    const data = await response.json();
-
-    if (data.success) {
-      showSuccess('任务已取消');
-      loadTasks();
-    } else {
-      showError(data.error || '取消失败');
-    }
-  } catch (err) {
-    showError('取消失败: ' + err.message);
-  }
-}
-
-/**
- * 删除任务
- */
-async function deleteTask(taskId) {
-  if (!confirm('确定要删除这个任务吗？')) return;
-
-  try {
-    const response = await fetch(`${API_BASE}/tasks/${taskId}`, {
-      method: 'DELETE'
-    });
-    const data = await response.json();
-
-    if (data.success) {
-      showSuccess('任务已删除');
-      loadTasks();
-    } else {
-      showError(data.error || '删除失败');
-    }
-  } catch (err) {
-    showError('删除失败: ' + err.message);
-  }
-}
-
-/**
- * 初始化模态框
- */
 function initModals() {
   document.getElementById('close-modal').addEventListener('click', () => {
+    currentTaskDetailId = null;
     taskModal.classList.remove('active');
   });
-
   document.getElementById('close-files-modal').addEventListener('click', () => {
     filesModal.classList.remove('active');
   });
-
   document.getElementById('close-content-modal').addEventListener('click', () => {
     contentModal.classList.remove('active');
   });
 
-  // 点击背景关闭
-  [taskModal, filesModal, contentModal].forEach(modal => {
-    modal.addEventListener('click', (e) => {
-      if (e.target === modal) {
+  [taskModal, filesModal, contentModal].forEach((modal) => {
+    modal.addEventListener('click', (event) => {
+      if (event.target === modal) {
+        if (modal === taskModal) {
+          currentTaskDetailId = null;
+        }
         modal.classList.remove('active');
       }
     });
   });
 }
 
-/**
- * 自动刷新
- */
-function startAutoRefresh() {
-  if (refreshInterval) clearInterval(refreshInterval);
+async function requestJson(url, options = {}) {
+  const response = await fetch(url, options);
+  const contentType = response.headers.get('content-type') || '';
+  const payload = contentType.includes('application/json')
+    ? await response.json()
+    : { error: await response.text() };
 
-  refreshInterval = setInterval(() => {
-    // 如果有处理中的任务，刷新列表
-    const hasProcessing = tasks.some(t => t.status === 'processing');
-    if (hasProcessing) {
-      loadTasks();
+  if (!response.ok || payload.success === false) {
+    throw new Error(payload.error || '\u8bf7\u6c42\u5931\u8d25');
+  }
+
+  return payload;
+}
+
+async function uploadFile(file) {
+  const formData = new FormData();
+  formData.append('video', file);
+
+  try {
+    showLoading('\u6b63\u5728\u4e0a\u4f20...');
+    const data = await requestJson(`${API_BASE}/upload`, {
+      method: 'POST',
+      body: formData
+    });
+    showSuccess('\u4e0a\u4f20\u6210\u529f');
+    await loadTasks();
+    await startWorkflow(data.taskId);
+  } catch (err) {
+    showError(`\u4e0a\u4f20\u5931\u8d25: ${err.message}`);
+  } finally {
+    hideLoading();
+  }
+}
+
+async function downloadFromUrl() {
+  const url = urlInput.value.trim();
+  if (!url) {
+    showError('\u8bf7\u8f93\u5165 URL');
+    return;
+  }
+
+  try {
+    showLoading('\u6b63\u5728\u4e0b\u8f7d...');
+    const data = await requestJson(`${API_BASE}/url`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url })
+    });
+    showSuccess('\u4e0b\u8f7d\u6210\u529f');
+    urlInput.value = '';
+    await loadTasks();
+    await startWorkflow(data.taskId);
+  } catch (err) {
+    showError(`\u4e0b\u8f7d\u5931\u8d25: ${err.message}`);
+  } finally {
+    hideLoading();
+  }
+}
+
+async function startWorkflow(taskId) {
+  try {
+    await requestJson(`${API_BASE}/tasks/${taskId}/start`, { method: 'POST' });
+    showSuccess('\u5de5\u4f5c\u6d41\u5df2\u542f\u52a8');
+    await loadTasks();
+    if (currentTaskDetailId === taskId) {
+      await showTaskDetail(taskId);
+    }
+  } catch (err) {
+    showError(`\u542f\u52a8\u5931\u8d25: ${err.message}`);
+  }
+}
+
+async function executeTask(taskId, payload, successMessage) {
+  try {
+    await requestJson(`${API_BASE}/tasks/${taskId}/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    showSuccess(successMessage || '\u6267\u884c\u8bf7\u6c42\u5df2\u63d0\u4ea4');
+    await loadTasks();
+    currentTaskDetailId = taskId;
+    await showTaskDetail(taskId);
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+async function retryTask(taskId) {
+  try {
+    await requestJson(`${API_BASE}/tasks/${taskId}/retry`, { method: 'POST' });
+    showSuccess('\u4efb\u52a1\u5df2\u91cd\u65b0\u542f\u52a8');
+    await loadTasks();
+    if (currentTaskDetailId === taskId) {
+      await showTaskDetail(taskId);
+    }
+  } catch (err) {
+    showError(`\u91cd\u8bd5\u5931\u8d25: ${err.message}`);
+  }
+}
+
+async function cancelTask(taskId) {
+  if (!confirm('\u786e\u5b9a\u8981\u53d6\u6d88\u8fd9\u4e2a\u4efb\u52a1\u5417\uff1f')) return;
+
+  try {
+    await requestJson(`${API_BASE}/tasks/${taskId}/cancel`, { method: 'POST' });
+    showSuccess('\u4efb\u52a1\u5df2\u53d6\u6d88');
+    await loadTasks();
+    if (currentTaskDetailId === taskId) {
+      await showTaskDetail(taskId);
+    }
+  } catch (err) {
+    showError(`\u53d6\u6d88\u5931\u8d25: ${err.message}`);
+  }
+}
+
+async function deleteTask(taskId) {
+  if (!confirm('\u786e\u5b9a\u8981\u5220\u9664\u8fd9\u4e2a\u4efb\u52a1\u5417\uff1f')) return;
+
+  try {
+    await requestJson(`${API_BASE}/tasks/${taskId}`, { method: 'DELETE' });
+    showSuccess('\u4efb\u52a1\u5df2\u5220\u9664');
+    if (currentTaskDetailId === taskId) {
+      currentTaskDetailId = null;
+      taskModal.classList.remove('active');
+    }
+    await loadTasks();
+  } catch (err) {
+    showError(`\u5220\u9664\u5931\u8d25: ${err.message}`);
+  }
+}
+
+async function loadTasks() {
+  try {
+    const data = await requestJson(`${API_BASE}/tasks`);
+    tasks = data.tasks || [];
+    renderTasks();
+  } catch (err) {
+    console.error('\u52a0\u8f7d\u4efb\u52a1\u5931\u8d25:', err);
+  }
+}
+
+function renderTasks() {
+  if (tasks.length === 0) {
+    tasksList.innerHTML = '<p class="empty-message">\u6682\u65e0\u4efb\u52a1</p>';
+    return;
+  }
+
+  tasksList.innerHTML = tasks.map((task) => {
+    const taskFolder = getTaskFolder(task);
+    return `
+      <div class="task-card" data-id="${task.id}">
+        <div class="task-header">
+          <span class="task-name">${escapeHtml(task.video_name)}</span>
+          <span class="task-status ${escapeHtml(task.status)}">${getStatusText(task.status)}</span>
+        </div>
+        <div class="task-info">
+          <span>\u521b\u5efa\u65f6\u95f4: ${formatTime(task.created_at)}</span>
+          ${task.current_step ? `<span>\u5f53\u524d\u6b65\u9aa4: ${escapeHtml(task.current_step)}</span>` : ''}
+          ${taskFolder ? `<span>\u76ee\u5f55: ${escapeHtml(taskFolder)}</span>` : ''}
+        </div>
+        <div class="task-progress">
+          <div class="progress-bar">
+            <div class="progress-fill" style="width: ${Number(task.progress) || 0}%"></div>
+          </div>
+        </div>
+        <div class="task-actions">
+          <button class="btn secondary" onclick="showTaskDetail('${task.id}')">\u8be6\u60c5</button>
+          ${taskFolder ? `<button class="btn secondary" onclick="showFiles('${task.id}')">\u6587\u4ef6</button>` : ''}
+          ${task.status === 'pending' ? `<button class="btn success" onclick="startWorkflow('${task.id}')">\u542f\u52a8</button>` : ''}
+          ${task.status === 'partial' ? `<button class="btn success" onclick="startWorkflow('${task.id}')">\u7ee7\u7eed</button>` : ''}
+          ${task.status === 'failed' ? `<button class="btn primary" onclick="retryTask('${task.id}')">\u91cd\u8bd5</button>` : ''}
+          ${task.status === 'processing' ? `<button class="btn danger" onclick="cancelTask('${task.id}')">\u53d6\u6d88</button>` : ''}
+          <button class="btn danger" onclick="deleteTask('${task.id}')">\u5220\u9664</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function getTaskFolder(task) {
+  if (task.work_dir) {
+    const normalized = String(task.work_dir).replace(/\\/g, '/');
+    return normalized.split('/').pop();
+  }
+  if (task.video_path) {
+    const normalized = String(task.video_path).replace(/\\/g, '/');
+    const parts = normalized.split('/');
+    return parts.length > 1 ? parts[parts.length - 2] : '';
+  }
+  return '';
+}
+
+async function showTaskDetail(taskId) {
+  try {
+    const data = await requestJson(`${API_BASE}/tasks/${taskId}/status`);
+    currentTaskDetailId = taskId;
+
+    const { task, steps } = data;
+    const modalBody = document.getElementById('modal-body');
+    modalBody.innerHTML = `
+      <div class="task-detail">
+        <p><strong>\u89c6\u9891\u540d\u79f0:</strong> ${escapeHtml(task.videoName)}</p>
+        <p><strong>\u72b6\u6001:</strong> <span class="task-status ${task.status}">${getStatusText(task.status)}</span></p>
+        <p><strong>\u8fdb\u5ea6:</strong> ${Number(task.progress) || 0}%</p>
+        ${task.errorMessage ? `<p class="error"><strong>\u9519\u8bef:</strong> ${escapeHtml(task.errorMessage)}</p>` : ''}
+        ${task.workDir ? `<p><strong>\u5de5\u4f5c\u76ee\u5f55:</strong> ${escapeHtml(task.workDir)}</p>` : ''}
+        <p><strong>\u8fd0\u884c\u6a21\u5f0f:</strong> ${escapeHtml(task.runMode || 'full')}</p>
+        <p><strong>\u521b\u5efa\u65f6\u95f4:</strong> ${formatTime(task.createdAt)}</p>
+        <p><strong>\u66f4\u65b0\u65f6\u95f4:</strong> ${formatTime(task.updatedAt)}</p>
+      </div>
+      <h4 class="detail-section-title">\u5904\u7406\u6b65\u9aa4</h4>
+      <ul class="steps-list">
+        ${steps.map((step) => renderStepItem(task, step)).join('')}
+      </ul>
+    `;
+
+    document.getElementById('modal-title').textContent = '\u4efb\u52a1\u8be6\u60c5';
+    taskModal.classList.add('active');
+  } catch (err) {
+    showError(`\u83b7\u53d6\u8be6\u60c5\u5931\u8d25: ${err.message}`);
+  }
+}
+
+function renderStepItem(task, step) {
+  const encodedStepKey = encodeURIComponent(step.stepKey);
+  const actions = task.status === 'processing'
+    ? ''
+    : `
+      <div class="step-actions">
+        <button class="btn secondary mini" ${step.canResumeFromHere ? '' : 'disabled'} onclick="resumeFromStep('${task.id}', '${encodedStepKey}')">\u4ece\u8fd9\u91cc\u7ee7\u7eed</button>
+        <button class="btn secondary mini" ${step.canRunStepOnly ? '' : 'disabled'} onclick="runStepOnly('${task.id}', '${encodedStepKey}')">\u53ea\u6267\u884c\u8fd9\u4e00\u6b65</button>
+        <button class="btn primary mini" ${step.canRunStepOnly ? '' : 'disabled'} onclick="forceRerunStep('${task.id}', '${encodedStepKey}')">\u5f3a\u5236\u91cd\u8dd1\u8fd9\u4e00\u6b65</button>
+      </div>
+    `;
+
+  return `
+    <li class="step-item ${step.isInvalidated ? 'invalidated' : ''}">
+      <div class="step-main">
+        <span class="step-icon ${step.status}">${getStepIcon(step.status)}</span>
+        <div class="step-content">
+          <div class="step-header-row">
+            <span class="step-name">${escapeHtml(step.name)}</span>
+            <span class="step-status ${step.status}">${getStatusText(step.status)}</span>
+          </div>
+          <div class="step-meta">
+            <span>stepKey: ${escapeHtml(step.stepKey)}</span>
+            <span>\u5c1d\u8bd5: ${step.attemptCount || 0}</span>
+            ${step.outputPath ? `<span>\u8f93\u51fa: ${escapeHtml(step.outputPath)}</span>` : ''}
+            ${step.isInvalidated ? `<span class="step-invalidated">\u5df2\u5931\u6548</span>` : ''}
+          </div>
+          ${step.errorMessage ? `<p class="error step-error">${escapeHtml(step.errorMessage)}</p>` : ''}
+          ${actions}
+        </div>
+      </div>
+    </li>
+  `;
+}
+
+async function resumeFromStep(taskId, encodedStepKey) {
+  const stepKey = decodeURIComponent(encodedStepKey);
+  await executeTask(taskId, {
+    mode: 'resume',
+    startFromStep: stepKey
+  }, `\u5df2\u4ece ${stepKey} \u7ee7\u7eed`);
+}
+
+async function runStepOnly(taskId, encodedStepKey) {
+  const stepKey = decodeURIComponent(encodedStepKey);
+  await executeTask(taskId, {
+    mode: 'step_only',
+    startFromStep: stepKey,
+    endAtStep: stepKey
+  }, `\u5df2\u63d0\u4ea4 ${stepKey} \u5355\u6b65\u6267\u884c`);
+}
+
+async function forceRerunStep(taskId, encodedStepKey) {
+  const stepKey = decodeURIComponent(encodedStepKey);
+  await executeTask(taskId, {
+    mode: 'step_only',
+    startFromStep: stepKey,
+    endAtStep: stepKey,
+    forceSteps: [stepKey]
+  }, `\u5df2\u63d0\u4ea4 ${stepKey} \u5f3a\u5236\u91cd\u8dd1`);
+}
+
+async function showFiles(taskId) {
+  const task = tasks.find((item) => item.id === taskId);
+  const folder = task ? getTaskFolder(task) : '';
+
+  if (!folder) {
+    showError('\u672a\u627e\u5230\u5bf9\u5e94\u7684\u5de5\u4f5c\u76ee\u5f55');
+    return;
+  }
+
+  try {
+    const data = await requestJson(`${API_BASE}/files/content?path=${encodeURIComponent(folder)}`);
+    const filesBody = document.getElementById('files-body');
+    filesBody.innerHTML = renderFileBrowser(data.path, data.items);
+    filesModal.classList.add('active');
+  } catch (err) {
+    showError(`\u83b7\u53d6\u6587\u4ef6\u5217\u8868\u5931\u8d25: ${err.message}`);
+  }
+}
+
+function renderFileBrowser(relativePath, items) {
+  return `
+    <p><strong>\u8def\u5f84:</strong> ${escapeHtml(relativePath)}</p>
+    <ul class="file-list">
+      ${items.map((item) => {
+        const encodedPath = encodeURIComponent(item.path);
+        return `
+          <li class="file-item" onclick="showFileContentByPath('${encodedPath}')">
+            <span class="file-icon">${getFileIcon(item.name, item.type)}</span>
+            <span class="file-name">${escapeHtml(item.name)}</span>
+            ${item.type === 'file' ? `<span class="file-size">${formatSize(item.size)}</span>` : ''}
+          </li>
+        `;
+      }).join('')}
+    </ul>
+  `;
+}
+
+async function showFileContentByPath(encodedPath) {
+  const relativePath = decodeURIComponent(encodedPath);
+
+  try {
+    const data = await requestJson(`${API_BASE}/files/content?path=${encodeURIComponent(relativePath)}`);
+    if (data.isDirectory) {
+      document.getElementById('files-body').innerHTML = renderFileBrowser(data.path, data.items);
+      return;
+    }
+
+    if (data.content !== undefined) {
+      document.getElementById('content-title').textContent = data.name;
+      document.getElementById('content-body').innerHTML = `<pre class="file-content">${escapeHtml(data.content)}</pre>`;
+      contentModal.classList.add('active');
+      return;
+    }
+
+    if (data.downloadUrl) {
+      window.open(data.downloadUrl, '_blank');
+    }
+  } catch (err) {
+    showError(`\u83b7\u53d6\u6587\u4ef6\u5185\u5bb9\u5931\u8d25: ${err.message}`);
+  }
+}
+
+function startAutoRefresh() {
+  if (refreshInterval) {
+    clearInterval(refreshInterval);
+  }
+
+  refreshInterval = setInterval(async () => {
+    const hasActiveTask = tasks.some((task) => task.status === 'processing');
+    if (!hasActiveTask) return;
+
+    await loadTasks();
+    if (currentTaskDetailId && taskModal.classList.contains('active')) {
+      await showTaskDetail(currentTaskDetailId);
     }
   }, 3000);
 }
 
-/**
- * 辅助函数
- */
 function getStatusText(status) {
   const map = {
-    pending: '等待中',
-    processing: '处理中',
-    completed: '已完成',
-    failed: '失败'
+    pending: '\u7b49\u5f85\u4e2d',
+    processing: '\u5904\u7406\u4e2d',
+    completed: '\u5df2\u5b8c\u6210',
+    failed: '\u5931\u8d25',
+    partial: '\u90e8\u5206\u5b8c\u6210',
+    running: '\u6267\u884c\u4e2d'
   };
   return map[status] || status;
 }
 
 function getStepIcon(status) {
   const map = {
-    pending: '○',
-    running: '◐',
-    completed: '●',
-    failed: '✗'
+    pending: '\u25cb',
+    running: '\u25cf',
+    completed: '\u2713',
+    failed: '\u2717'
   };
-  return map[status] || '○';
+  return map[status] || '\u25cb';
 }
 
-function getFileIcon(filename) {
+function getFileIcon(filename, type) {
+  if (type === 'directory') {
+    return '\ud83d\udcc1';
+  }
+
   const ext = filename.split('.').pop().toLowerCase();
   const map = {
-    mp4: '🎬',
-    mp3: '🎵',
-    srt: '📝',
-    txt: '📄',
-    md: '📝',
-    json: '📋',
-    png: '🖼️',
-    jpg: '🖼️'
+    mp4: '\ud83c\udfac',
+    mov: '\ud83c\udfac',
+    avi: '\ud83c\udfac',
+    mkv: '\ud83c\udfac',
+    mp3: '\ud83c\udfb5',
+    wav: '\ud83c\udfb5',
+    srt: '\ud83d\udcdc',
+    txt: '\ud83d\udcc4',
+    md: '\ud83d\udcc4',
+    html: '\ud83c\udf10',
+    json: '\ud83d\udee0\ufe0f',
+    png: '\ud83d\uddbc\ufe0f',
+    jpg: '\ud83d\uddbc\ufe0f',
+    jpeg: '\ud83d\uddbc\ufe0f'
   };
-  return map[ext] || '📄';
+  return map[ext] || '\ud83d\udcc4';
 }
 
-function formatTime(isoString) {
-  if (!isoString) return '-';
-  const date = new Date(isoString);
-  return date.toLocaleString('zh-CN');
+function formatTime(value) {
+  if (!value) return '-';
+  return new Date(value).toLocaleString('zh-CN');
 }
 
 function formatSize(bytes) {
-  if (!bytes) return '-';
+  if (bytes === null || bytes === undefined) return '-';
   const units = ['B', 'KB', 'MB', 'GB'];
-  let i = 0;
-  while (bytes >= 1024 && i < units.length - 1) {
-    bytes /= 1024;
-    i++;
+  let size = Number(bytes);
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index += 1;
   }
-  return bytes.toFixed(i > 0 ? 1 : 0) + units[i];
-}
-
-function getFileSize(folder, filename) {
-  // 这里简化处理，实际需要从API获取
-  return null;
+  return `${size.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
 }
 
 function escapeHtml(text) {
   const div = document.createElement('div');
-  div.textContent = text;
+  div.textContent = text || '';
   return div.innerHTML;
 }
 
 function showLoading(message) {
-  // 简化实现
   console.log('Loading:', message);
 }
 

@@ -4,9 +4,11 @@
 
 const express = require('express');
 const path = require('path');
+const ffmpeg = require('fluent-ffmpeg');
 const config = require('../config');
 const logger = require('../utils/logger');
-const { initDatabase, closeDatabase } = require('./database');
+const { initDatabase, closeDatabase, settingsOps } = require('./database');
+const { settingsStore } = require('../config/settingsStore');
 
 // 创建Express应用
 const app = express();
@@ -23,10 +25,12 @@ app.use('/files', express.static(config.server.uploadDir));
 const uploadRoutes = require('./routes/upload');
 const workflowRoutes = require('./routes/workflow');
 const filesRoutes = require('./routes/files');
+const settingsRoutes = require('./routes/settings');
 
 app.use('/api', uploadRoutes);
 app.use('/api', workflowRoutes);
 app.use('/api', filesRoutes);
+app.use('/api', settingsRoutes);
 
 // 健康检查
 app.get('/health', (req, res) => {
@@ -52,6 +56,17 @@ const startServer = async () => {
     // 初始化数据库
     await initDatabase();
     logger.info('数据库初始化完成');
+
+    // 从数据库加载设置到内存缓存
+    settingsStore.init(settingsOps);
+    logger.info('设置加载完成');
+
+    // 应用 FFmpeg 路径（如果已配置）
+    const ffmpegPath = config.tools.ffmpegPath;
+    if (ffmpegPath) {
+      ffmpeg.setFfmpegPath(ffmpegPath);
+      logger.info(`FFmpeg 路径已设置: ${ffmpegPath}`);
+    }
 
     // 启动HTTP服务器
     const PORT = config.server.port;

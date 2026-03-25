@@ -1,16 +1,14 @@
 /**
  * ASR语音识别
- * 调用腾讯云ASR服务生成字幕
+ * 调用腾讯云 ASR 服务生成字幕
  */
 
 const fs = require('fs');
-const path = require('path');
 const tencentcloud = require('tencentcloud-sdk-nodejs');
 const config = require('../config');
 const logger = require('../utils/logger');
-const { sleep, retry } = require('../utils/helpers');
+const { sleep } = require('../utils/helpers');
 
-// ASR客户端
 const AsrClient = tencentcloud.asr.v20190614.Client;
 
 let asrClient = null;
@@ -30,113 +28,125 @@ const getAsrClient = () => {
       }
     });
   }
+
   return asrClient;
 };
 
 /**
- * 提交ASR任务
- * @param {string} audioUrl - 音频URL
- * @param {string} taskId - 任务ID
- * @returns {Promise<string>} 任务ID
+ * 提交 ASR 任务
+ * @param {string} audioUrl
+ * @param {string|null} taskId
+ * @returns {Promise<number>}
  */
 const submitAsrTask = async (audioUrl, taskId = null) => {
   const client = getAsrClient();
 
-  logger.info(`提交ASR任务: ${audioUrl}`, taskId);
+  logger.info(`提交 ASR 任务: ${audioUrl}`, taskId);
 
   const params = {
+    SourceType: 0,
     Url: audioUrl,
     EngineModelType: config.asr.engineModelType,
     ChannelNum: 1,
-    ResTextType: 2,  // 返回词级别
-    SpeakerDiarization: 1,  // 说话人分离
-    SentenceMaxTime: 60  // 单句最大时长
+    ResTextFormat: 3,
+    SpeakerDiarization: 1,
+    SentenceMaxLength: 0
   };
 
   const response = await client.CreateRecTask(params);
-  logger.info(`ASR任务已提交: ${response.Data.TaskId}`, taskId);
+  logger.info(`ASR 任务已提交: ${response.Data.TaskId}`, taskId);
   return response.Data.TaskId;
 };
 
 /**
- * 查询ASR任务状态
- * @param {number} asrTaskId - ASR任务ID
- * @param {string} taskId - 任务ID
- * @returns {Promise<object>} 任务状态
+ * 查询 ASR 任务状态
+ * @param {number} asrTaskId
+ * @returns {Promise<object>}
  */
-const queryAsrTask = async (asrTaskId, taskId = null) => {
+const queryAsrTask = async (asrTaskId) => {
   const client = getAsrClient();
-
-  const params = {
-    TaskId: asrTaskId
-  };
-
-  const response = await client.DescribeTaskStatus(params);
+  const response = await client.DescribeTaskStatus({ TaskId: asrTaskId });
   return response.Data;
 };
 
 /**
- * 等待ASR任务完成
- * @param {number} asrTaskId - ASR任务ID
- * @param {string} taskId - 任务ID
- * @param {number} intervalMs - 轮询间隔（毫秒）
- * @returns {Promise<object>} 结果
+ * 等待 ASR 任务完成
+ * @param {number} asrTaskId
+ * @param {string|null} taskId
+ * @param {number} intervalMs
+ * @returns {Promise<object>}
  */
 const waitForAsrCompletion = async (asrTaskId, taskId = null, intervalMs = 5000) => {
   logger.step('ASR识别', 'start', taskId);
 
   while (true) {
-    const status = await queryAsrTask(asrTaskId, taskId);
+    const status = await queryAsrTask(asrTaskId);
 
     if (status.Status === 2) {
-      // 完成
       logger.step('ASR识别', 'complete', taskId);
       return status;
-    } else if (status.Status === 3) {
-      // 失败
-      logger.step('ASR识别', 'fail', taskId);
-      throw new Error(`ASR识别失败: ${status.ErrMsg}`);
-    } else {
-      // 进行中
-      logger.debug(`ASR进度: ${status.StatusStr}`, taskId);
-      await sleep(intervalMs);
     }
+
+    if (status.Status === 3) {
+      logger.step('ASR识别', 'fail', taskId);
+      const errorMessage = status.ErrorMsg || status.Result || status.StatusStr || '未知错误';
+      logger.error(`ASR失败详情: ${JSON.stringify(status)}`, taskId);
+      throw new Error(`ASR识别失败: ${errorMessage}`);
+    }
+
+    logger.debug(`ASR进度: ${status.StatusStr || status.Status}`, taskId);
+    await sleep(intervalMs);
   }
 };
 
+const sentenceToSubtitle = (sentence, index) => {
+  const startMs = Number(sentence?.StartMs ?? sentence?.StartTime);
+  const endMs = Number(sentence?.EndMs ?? sentence?.EndTime);
+  const text = String(
+    sentence?.FinalSentence
+    || sentence?.Text
+    || sentence?.SliceSentence
+    || ''
+  ).trim();
+
+  if (!text || !Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+    return null;
+  }
+
+  return {
+    index,
+    startTime: startMs / 1000,
+    endTime: endMs / 1000,
+    text
+  };
+};
+
 /**
- * 将ASR结果转换为SRT格式
- * @param {object} result - ASR结果
- * @returns {string} SRT格式字幕
+ * 将 ASR 结果转换为字幕结构
+ * 同时兼容新返回结构 ResultDetail 和旧返回结构 Result.SentenceInfo
+ * @param {object} result
+ * @returns {Array<{index:number,startTime:number,endTime:number,text:string}>}
  */
 const convertToSrt = (result) => {
+  const detailList = Array.isArray(result?.ResultDetail)
+    ? result.ResultDetail
+    : Array.isArray(result?.Result?.SentenceInfo)
+      ? result.Result.SentenceInfo
+      : [];
+
   const subtitles = [];
   let index = 1;
 
-  // 遍历句子
-  if (result.Result && result.Result.SentenceInfo) {
-    for (const sentence of result.Result.SentenceInfo) {
-      const startTime = msToSrtTime(sentence.StartTime);
-      const endTime = msToSrtTime(sentence.EndTime);
-      const text = sentence.Text.trim();
-
-      if (text) {
-        subtitles.push({
-          index: index++,
-          startTime: sentence.StartTime / 1000,
-          endTime: sentence.EndTime / 1000,
-          text: text
-        });
-      }
-    }
+  for (const sentence of detailList) {
+    const subtitle = sentenceToSubtitle(sentence, index);
+    if (!subtitle) continue;
+    subtitles.push(subtitle);
+    index += 1;
   }
 
   return subtitles;
 };
 
-/**
- * 毫秒转SRT时间格式
- */
 const msToSrtTime = (ms) => {
   const totalSeconds = Math.floor(ms / 1000);
   const hours = Math.floor(totalSeconds / 3600);
@@ -147,9 +157,6 @@ const msToSrtTime = (ms) => {
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')},${String(milliseconds).padStart(3, '0')}`;
 };
 
-/**
- * 生成SRT文件内容
- */
 const generateSrtContent = (subtitles) => {
   return subtitles.map((sub, idx) => {
     const startTime = msToSrtTime(sub.startTime * 1000);
@@ -159,32 +166,28 @@ const generateSrtContent = (subtitles) => {
 };
 
 /**
- * 执行完整的ASR流程
- * @param {string} audioUrl - 音频URL
- * @param {string} outputPath - 输出SRT文件路径
- * @param {string} taskId - 任务ID
- * @returns {Promise<string>} SRT文件路径
+ * 执行完整的 ASR 流程
+ * @param {string} audioUrl
+ * @param {string} outputPath
+ * @param {string|null} taskId
+ * @returns {Promise<string>}
  */
 const performAsr = async (audioUrl, outputPath, taskId = null) => {
   logger.step('ASR处理', 'start', taskId);
 
   try {
-    // 提交任务
     const asrTaskId = await submitAsrTask(audioUrl, taskId);
-
-    // 等待完成
     const result = await waitForAsrCompletion(asrTaskId, taskId);
-
-    // 转换为SRT
     const subtitles = convertToSrt(result);
 
-    // 保存文件
-    const srtContent = generateSrtContent(subtitles);
-    fs.writeFileSync(outputPath, srtContent, 'utf8');
+    if (subtitles.length === 0) {
+      throw new Error('ASR 已完成，但未返回可用字幕结果');
+    }
+
+    fs.writeFileSync(outputPath, generateSrtContent(subtitles), 'utf8');
 
     logger.step('ASR处理', 'complete', taskId);
     logger.success(`字幕已保存: ${outputPath}`, taskId);
-
     return outputPath;
   } catch (err) {
     logger.step('ASR处理', 'fail', taskId);
@@ -193,7 +196,6 @@ const performAsr = async (audioUrl, outputPath, taskId = null) => {
   }
 };
 
-// 命令行调用
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.length < 2) {
@@ -205,11 +207,11 @@ if (require.main === module) {
   const outputPath = args[1];
 
   performAsr(audioUrl, outputPath)
-    .then(path => {
-      console.log(`字幕文件: ${path}`);
+    .then((filePath) => {
+      console.log(`字幕文件: ${filePath}`);
       process.exit(0);
     })
-    .catch(err => {
+    .catch((err) => {
       console.error(`错误: ${err.message}`);
       process.exit(1);
     });

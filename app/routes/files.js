@@ -1,5 +1,5 @@
 /**
- * 文件查看路由
+ * File browsing routes.
  */
 
 const express = require('express');
@@ -10,176 +10,164 @@ const logger = require('../../utils/logger');
 
 const router = express.Router();
 
-/**
- * GET /api/files
- * 列出所有文件夹
- */
+function resolveUploadPath(relativePath = '') {
+  const uploadDir = path.resolve(config.server.uploadDir);
+  const targetPath = path.resolve(uploadDir, relativePath);
+  if (!targetPath.startsWith(uploadDir)) {
+    throw new Error('\u975e\u6cd5\u8def\u5f84');
+  }
+  return targetPath;
+}
+
+function serializeDirectoryItems(relativeRoot) {
+  const targetPath = resolveUploadPath(relativeRoot);
+
+  return fs.readdirSync(targetPath, { withFileTypes: true }).map((dirent) => {
+    const itemRelativePath = path.posix.join(relativeRoot.replace(/\\/g, '/'), dirent.name).replace(/^\/+/, '');
+    const itemPath = path.join(targetPath, dirent.name);
+    const stats = fs.statSync(itemPath);
+
+    return {
+      name: dirent.name,
+      type: dirent.isDirectory() ? 'directory' : 'file',
+      path: itemRelativePath,
+      size: dirent.isFile() ? stats.size : null,
+      modified: stats.mtime
+    };
+  });
+}
+
+function sendContentResponse(res, relativePath) {
+  const targetPath = resolveUploadPath(relativePath);
+  if (!fs.existsSync(targetPath)) {
+    return res.status(404).json({ error: '\u6587\u4ef6\u6216\u76ee\u5f55\u4e0d\u5b58\u5728' });
+  }
+
+  const stats = fs.statSync(targetPath);
+  if (stats.isDirectory()) {
+    return res.json({
+      success: true,
+      isDirectory: true,
+      path: relativePath,
+      items: serializeDirectoryItems(relativePath)
+    });
+  }
+
+  const ext = path.extname(targetPath).toLowerCase();
+  const textExts = ['.txt', '.md', '.json', '.srt', '.log', '.html'];
+
+  if (textExts.includes(ext)) {
+    return res.json({
+      success: true,
+      isDirectory: false,
+      path: relativePath,
+      name: path.basename(targetPath),
+      size: stats.size,
+      content: fs.readFileSync(targetPath, 'utf8')
+    });
+  }
+
+  return res.json({
+    success: true,
+    isDirectory: false,
+    path: relativePath,
+    name: path.basename(targetPath),
+    size: stats.size,
+    downloadUrl: `/files/${relativePath.split('/').map((segment) => encodeURIComponent(segment)).join('/')}`
+  });
+}
+
 router.get('/files', (req, res) => {
   try {
     const uploadDir = config.server.uploadDir;
-
     if (!fs.existsSync(uploadDir)) {
       return res.json({ success: true, folders: [] });
     }
 
     const folders = fs.readdirSync(uploadDir, { withFileTypes: true })
-      .filter(dirent => dirent.isDirectory())
-      .map(dirent => {
+      .filter((dirent) => dirent.isDirectory())
+      .map((dirent) => {
         const folderPath = path.join(uploadDir, dirent.name);
         const stats = fs.statSync(folderPath);
-
-        // 获取文件夹内的文件列表
-        const files = fs.readdirSync(folderPath, { withFileTypes: true })
-          .filter(f => f.isFile() || f.isDirectory())
-          .map(f => ({
-            name: f.name,
-            type: f.isDirectory() ? 'directory' : 'file',
-            path: path.join(dirent.name, f.name)
-          }));
 
         return {
           name: dirent.name,
           created: stats.birthtime,
           modified: stats.mtime,
-          files
+          files: serializeDirectoryItems(dirent.name)
         };
       })
-      .sort((a, b) => b.modified - a.modified);
+      .sort((left, right) => right.modified - left.modified);
 
     res.json({
       success: true,
       folders
     });
   } catch (err) {
-    logger.error(`获取文件列表失败: ${err.message}`);
+    logger.error(`\u83b7\u53d6\u6587\u4ef6\u5217\u8868\u5931\u8d25: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });
 
-/**
- * GET /api/files/:folder
- * 获取文件夹内容
- */
+router.get('/files/content', (req, res) => {
+  try {
+    const relativePath = String(req.query.path || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!relativePath) {
+      return res.status(400).json({ error: '\u7f3a\u5c11 path \u53c2\u6570' });
+    }
+    return sendContentResponse(res, relativePath);
+  } catch (err) {
+    logger.error(`\u83b7\u53d6\u6587\u4ef6\u5185\u5bb9\u5931\u8d25: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/files/:folder', (req, res) => {
   try {
-    const { folder } = req.params;
-    const folderPath = path.join(config.server.uploadDir, folder);
+    const folder = req.params.folder;
+    const folderPath = resolveUploadPath(folder);
 
     if (!fs.existsSync(folderPath)) {
-      return res.status(404).json({ error: '文件夹不存在' });
+      return res.status(404).json({ error: '\u6587\u4ef6\u5939\u4e0d\u5b58\u5728' });
     }
-
-    const items = fs.readdirSync(folderPath, { withFileTypes: true })
-      .map(dirent => {
-        const itemPath = path.join(folderPath, dirent.name);
-        const stats = fs.statSync(itemPath);
-
-        return {
-          name: dirent.name,
-          type: dirent.isDirectory() ? 'directory' : 'file',
-          path: path.join(folder, dirent.name),
-          size: dirent.isFile() ? stats.size : null,
-          modified: stats.mtime
-        };
-      });
 
     res.json({
       success: true,
       folder,
-      items
+      items: serializeDirectoryItems(folder)
     });
   } catch (err) {
-    logger.error(`获取文件夹内容失败: ${err.message}`);
+    logger.error(`\u83b7\u53d6\u6587\u4ef6\u5939\u5185\u5bb9\u5931\u8d25: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });
 
-/**
- * GET /api/files/:folder/:filename
- * 获取文件内容
- */
 router.get('/files/:folder/:filename', (req, res) => {
   try {
-    const { folder, filename } = req.params;
-    const filePath = path.join(config.server.uploadDir, folder, filename);
-
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ error: '文件不存在' });
-    }
-
-    // 检查是否是目录
-    const stats = fs.statSync(filePath);
-    if (stats.isDirectory()) {
-      // 列出目录内容
-      const items = fs.readdirSync(filePath, { withFileTypes: true })
-        .map(dirent => ({
-          name: dirent.name,
-          type: dirent.isDirectory() ? 'directory' : 'file',
-          path: path.join(folder, filename, dirent.name)
-        }));
-
-      return res.json({
-        success: true,
-        isDirectory: true,
-        path: path.join(folder, filename),
-        items
-      });
-    }
-
-    // 读取文本文件内容
-    const ext = path.extname(filename).toLowerCase();
-    const textExts = ['.txt', '.md', '.json', '.srt', '.log'];
-
-    if (textExts.includes(ext)) {
-      const content = fs.readFileSync(filePath, 'utf8');
-      return res.json({
-        success: true,
-        isDirectory: false,
-        path: path.join(folder, filename),
-        name: filename,
-        size: stats.size,
-        content
-      });
-    }
-
-    // 其他文件类型，返回文件信息
-    res.json({
-      success: true,
-      isDirectory: false,
-      path: path.join(folder, filename),
-      name: filename,
-      size: stats.size,
-      downloadUrl: `/files/${folder}/${filename}`
-    });
+    const relativePath = path.posix.join(req.params.folder, req.params.filename);
+    return sendContentResponse(res, relativePath);
   } catch (err) {
-    logger.error(`获取文件内容失败: ${err.message}`);
+    logger.error(`\u83b7\u53d6\u6587\u4ef6\u5185\u5bb9\u5931\u8d25: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });
 
-/**
- * DELETE /api/files/:folder
- * 删除文件夹
- */
 router.delete('/files/:folder', (req, res) => {
   try {
-    const { folder } = req.params;
-    const folderPath = path.join(config.server.uploadDir, folder);
-
+    const folderPath = resolveUploadPath(req.params.folder);
     if (!fs.existsSync(folderPath)) {
-      return res.status(404).json({ error: '文件夹不存在' });
+      return res.status(404).json({ error: '\u6587\u4ef6\u5939\u4e0d\u5b58\u5728' });
     }
 
     fs.rmSync(folderPath, { recursive: true, force: true });
-
-    logger.info(`已删除文件夹: ${folder}`);
+    logger.info(`\u5df2\u5220\u9664\u6587\u4ef6\u5939: ${req.params.folder}`);
 
     res.json({
       success: true,
-      message: '文件夹已删除'
+      message: '\u6587\u4ef6\u5939\u5df2\u5220\u9664'
     });
   } catch (err) {
-    logger.error(`删除文件夹失败: ${err.message}`);
+    logger.error(`\u5220\u9664\u6587\u4ef6\u5939\u5931\u8d25: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });

@@ -7,6 +7,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const axios = require('axios');
+const { spawn } = require('child_process');
 const { v4: uuidv4 } = require('uuid');
 const config = require('../../config');
 const logger = require('../../utils/logger');
@@ -31,7 +32,11 @@ const ensureDbInit = async () => {
 // 配置multer存储
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, config.server.uploadDir);
+    const timestamp = generateTimestampDir();
+    const workDir = path.join(config.server.uploadDir, timestamp);
+    ensureDir(workDir);
+    req.uploadTimestamp = timestamp;
+    cb(null, workDir);
   },
   filename: (req, file, cb) => {
     // 保留原始文件名
@@ -46,7 +51,7 @@ const upload = multer({
     fileSize: 2 * 1024 * 1024 * 1024  // 2GB限制
   },
   fileFilter: (req, file, cb) => {
-    const allowedExts = ['.mp4', '.mov', '.avi', '.mkv', '.flv', '.wmv'];
+    const allowedExts = ['.mp4', '.mov', '.avi', '.mkv', '.flv', '.wmv', '.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg'];
     const ext = path.extname(file.originalname).toLowerCase();
 
     if (allowedExts.includes(ext)) {
@@ -123,21 +128,45 @@ router.post('/url', async (req, res) => {
 
     logger.info(`开始下载: ${url}`, taskId);
 
-    // 下载文件
-    const response = await axios({
-      method: 'get',
-      url,
-      responseType: 'stream'
-    });
+    const ytdlpBin = config.tools.ytdlpPath;
 
-    const writer = fs.createWriteStream(videoPath);
+    if (ytdlpBin) {
+      // 使用 yt-dlp 下载
+      logger.info(`使用 yt-dlp 下载: ${ytdlpBin}`, taskId);
+      await new Promise((resolve, reject) => {
+        let stderrOutput = '';
+        const proc = spawn(ytdlpBin, ['-o', videoPath, url]);
+        proc.stderr.on('data', (data) => {
+          const chunk = data.toString().trim();
+          stderrOutput += `${chunk}\n`;
+          logger.debug(`yt-dlp: ${chunk}`, taskId);
+        });
+        proc.on('close', (code) => {
+          if (code === 0) {
+            resolve();
+          } else {
+            const detail = stderrOutput.trim();
+            reject(new Error(detail ? `yt-dlp 退出码: ${code} | ${detail}` : `yt-dlp 退出码: ${code}`));
+          }
+        });
+        proc.on('error', reject);
+      });
+    } else {
+      // 使用 axios 直接下载
+      const response = await axios({
+        method: 'get',
+        url,
+        responseType: 'stream'
+      });
 
-    response.data.pipe(writer);
+      const writer = fs.createWriteStream(videoPath);
+      response.data.pipe(writer);
 
-    await new Promise((resolve, reject) => {
-      writer.on('finish', resolve);
-      writer.on('error', reject);
-    });
+      await new Promise((resolve, reject) => {
+        writer.on('finish', resolve);
+        writer.on('error', reject);
+      });
+    }
 
     // 创建任务记录
     taskOps.create(taskId, fileName, videoPath);

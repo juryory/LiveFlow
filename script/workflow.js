@@ -1,18 +1,23 @@
 /**
- * 工作流调度器
- * 协调各脚本执行，支持断点续传
+ * Workflow runner with resumable step execution.
  */
 
 const fs = require('fs');
 const path = require('path');
-const config = require('../config');
+const { v4: uuidv4 } = require('uuid');
 const logger = require('../utils/logger');
-const { ensureDir, generateTimestampDir, getBaseName } = require('../utils/helpers');
-const { taskOps, stepOps, initDatabase } = require('../app/database');
-
-// 导入各步骤脚本
-const transcode = require('./01_transcode');
+const {
+  ensureDir,
+  generateTimestampDir,
+  getBaseName,
+  readJsonFile,
+  writeJsonFile
+} = require('../utils/helpers');
+const { taskOps, stepOps, initDatabase, settingsOps } = require('../app/database');
+const { settingsStore } = require('../config/settingsStore');
+const aiConfig = require('../config/ai');
 const uploadCos = require('./02_upload_cos');
+const transcode = require('./01_transcode');
 const asr = require('./03_asr');
 const splitSrt = require('./04_split_srt');
 const mergeSrt = require('./05_merge_srt');
@@ -23,442 +28,819 @@ const genImageArticle = require('./09_gen_image_article');
 const genCover = require('./10_gen_cover');
 const genTimeline = require('./11_gen_timeline');
 const genClips = require('./12_gen_clips');
+const renderHtml = require('./13_render_html');
 
-// 数据库初始化标志
 let dbInitialized = false;
 
-/**
- * 确保数据库已初始化
- */
-const ensureDbInit = async () => {
-  if (!dbInitialized) {
-    await initDatabase();
-    dbInitialized = true;
-  }
-};
-
-/**
- * 工作流步骤定义
- */
 const WORKFLOW_STEPS = [
-  { name: '转码', script: 'transcode', required: true },
-  { name: '上传COS', script: 'upload', required: true },
-  { name: 'ASR识别', script: 'asr', required: true },
-  { name: '拆分字幕', script: 'splitSrt', required: true },
-  { name: '合并字幕', script: 'mergeSrt', required: true },
-  { name: '分段总结', script: 'genSummary', required: true },
-  { name: '合并总结', script: 'mergeSummary', required: true },
-  { name: '公众号文章', script: 'genArticle', required: false },
-  { name: '生图文章', script: 'genImageArticle', required: false },
-  { name: '生成配图', script: 'genCover', required: false },
-  { name: '生成时间轴', script: 'genTimeline', required: false },
-  { name: '短视频打点', script: 'genClips', required: false }
+  { key: 'transcode', order: 0, name: '\u8f6c\u7801' },
+  { key: 'upload', order: 1, name: '\u4e0a\u4f20COS' },
+  { key: 'asr', order: 2, name: 'ASR\u8bc6\u522b' },
+  { key: 'split_srt', order: 3, name: '\u62c6\u5206\u5b57\u5e55' },
+  { key: 'merge_srt', order: 4, name: '\u5408\u5e76\u5b57\u5e55' },
+  { key: 'summary_parts', order: 5, name: '\u5206\u6bb5\u603b\u7ed3', taskKey: 'summary' },
+  { key: 'summary_merge', order: 6, name: '\u5408\u5e76\u603b\u7ed3' },
+  { key: 'article', order: 7, name: '\u751f\u6210\u516c\u4f17\u53f7\u6587\u7ae0', taskKey: 'article' },
+  { key: 'image_article', order: 8, name: '\u751f\u6210\u751f\u56fe\u6587\u7ae0', taskKey: 'imageArticle' },
+  { key: 'cover', order: 9, name: '\u751f\u6210\u914d\u56fe', taskKey: 'cover' },
+  { key: 'timeline', order: 10, name: '\u751f\u6210\u65f6\u95f4\u8f74', taskKey: 'timeline' },
+  { key: 'clips', order: 11, name: '\u77ed\u89c6\u9891\u6253\u70b9', taskKey: 'clips' }
 ];
 
-/**
- * 工作流类
- */
-class Workflow {
-  constructor(taskId, videoPath) {
-    this.taskId = taskId;
-    this.videoPath = videoPath;
-    this.videoName = getBaseName(videoPath);
-    this.timestamp = null;
-    this.workDir = null;
-    this.audioPath = null;
-    this.cosUrl = null;
-    this.srtPath = null;
-    this.splitDir = null;
-    this.mergedDir = null;
-    this.summaryDir = null;
-    this.mergedSummaryPath = null;
-    this.articlePath = null;
-    this.imageArticlePath = null;
-    this.coverDir = null;
-    this.timelinePath = null;
-    this.clipsPath = null;
+const STEP_KEY_MAP = new Map(WORKFLOW_STEPS.map((step) => [step.key, step]));
+
+async function ensureDbInit() {
+  if (!dbInitialized) {
+    await initDatabase();
+    settingsStore.init(settingsOps);
+    dbInitialized = true;
+  }
+}
+
+function getStepByKey(stepKey) {
+  return STEP_KEY_MAP.get(stepKey) || null;
+}
+
+function getStepIndex(stepKey) {
+  const step = getStepByKey(stepKey);
+  return step ? step.order : -1;
+}
+
+function fileExists(filePath) {
+  return Boolean(filePath) && fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+}
+
+function dirExists(dirPath) {
+  return Boolean(dirPath) && fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory();
+}
+
+function pathExists(targetPath) {
+  return Boolean(targetPath) && fs.existsSync(targetPath);
+}
+
+function removePathSafe(targetPath) {
+  if (!targetPath || !fs.existsSync(targetPath)) return;
+  fs.rmSync(targetPath, { recursive: true, force: true });
+}
+
+function toAbsoluteFolderName(task) {
+  const workDir = task.work_dir || path.dirname(task.video_path);
+  return path.basename(workDir);
+}
+
+function calculateProgress(taskId) {
+  const steps = stepOps.getByTask(taskId);
+  if (steps.length === 0) return 0;
+  const completedCount = steps.filter((step) => step.status === 'completed').length;
+  return Math.round((completedCount / steps.length) * 100);
+}
+
+function findResumeStepKey(taskId) {
+  const steps = stepOps.getByTask(taskId);
+  if (steps.length === 0) {
+    return WORKFLOW_STEPS[0].key;
   }
 
-  /**
-   * 初始化工作目录
-   */
-  init() {
-    this.timestamp = generateTimestampDir();
-    this.workDir = path.join(config.server.uploadDir, this.timestamp);
+  const failed = steps.find((step) => step.status === 'failed');
+  if (failed) {
+    return failed.step_key;
+  }
+
+  const firstUnfinished = steps.find((step) => step.status !== 'completed');
+  if (firstUnfinished) {
+    return firstUnfinished.step_key;
+  }
+
+  return WORKFLOW_STEPS[0].key;
+}
+
+class Workflow {
+  constructor(task, options = {}) {
+    this.taskId = task.id;
+    this.task = task;
+    this.videoPath = task.video_path;
+    this.videoName = getBaseName(this.videoPath);
+    this.mode = String(options.mode || 'full');
+    this.startFromStep = options.startFromStep || null;
+    this.endAtStep = options.endAtStep || null;
+    this.forceSteps = Array.from(new Set(Array.isArray(options.forceSteps) ? options.forceSteps : []));
+    this.runtimeStepMeta = {};
+    this.uploadedOutputs = {};
+    this.lastExecutedStep = null;
+    this.stateCache = readJsonFile(task.state_path || path.join(path.dirname(this.videoPath), 'workflow-state.json')) || {};
+    this.initPaths(task);
+  }
+
+  initPaths(task) {
+    const derivedWorkDir = task.work_dir || path.dirname(this.videoPath);
+    this.workDir = derivedWorkDir;
+    this.statePath = task.state_path || path.join(derivedWorkDir, 'workflow-state.json');
+
+    const existingTimestamp = path.basename(derivedWorkDir);
+    this.timestamp = /^\d{8}_\d{6}$/.test(existingTimestamp) ? existingTimestamp : generateTimestampDir();
+
+    this.audioPath = path.join(this.workDir, `${this.videoName}.mp3`);
+    this.srtPath = path.join(this.workDir, `${this.videoName}.srt`);
+    this.splitDir = path.join(this.workDir, '\u62c6\u5206\u5b57\u5e55');
+    this.mergedDir = path.join(this.splitDir, '\u5408\u5e76\u5b57\u5e55');
+    this.summaryDir = path.join(this.workDir, '\u5206\u6bb5\u603b\u7ed3');
+    this.fullTranscriptPath = path.join(this.splitDir, '__\u5b8c\u6574\u5b57\u5e55.txt');
+    this.mergedSummaryPath = path.join(this.workDir, `${this.videoName}-\u5206\u6bb5\u603b\u7ed3.md`);
+    this.articlePath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae0.md`);
+    this.articleHtmlPath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae0.html`);
+    this.imageArticlePath = path.join(this.workDir, `${this.videoName}-\u751f\u56fe\u6587\u7ae0.md`);
+    this.coverPath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u914d\u56fe.jpg`);
+    this.timelinePath = path.join(this.workDir, `${this.videoName}-\u65f6\u95f4\u8f74.md`);
+    this.clipsPath = path.join(this.workDir, `${this.videoName}-\u77ed\u89c6\u9891\u6253\u70b9.md`);
+    this.cosUrl = null;
+  }
+
+  async init() {
+    await ensureDbInit();
     ensureDir(this.workDir);
+    stepOps.ensureForTask(this.taskId, WORKFLOW_STEPS);
+    taskOps.update(this.taskId, {
+      work_dir: this.workDir,
+      state_path: this.statePath,
+      run_mode: this.mode
+    });
+    this.hydrateFromStoredState();
+    this.syncState({
+      status: this.task.status || 'pending',
+      runMode: this.mode,
+      lastExecutedStep: this.lastExecutedStep
+    });
+  }
 
-    // 创建子目录
-    this.splitDir = path.join(this.workDir, 'split');
-    this.mergedDir = path.join(this.workDir, 'merged');
-    this.summaryDir = path.join(this.workDir, 'summary');
-    this.coverDir = path.join(this.workDir, 'covers');
+  hydrateFromStoredState() {
+    const manifest = readJsonFile(this.statePath) || this.stateCache || {};
+    this.stateCache = manifest;
+    this.uploadedOutputs = manifest?.artifacts?.cosOutputs || {};
+    this.lastExecutedStep = manifest?.lastExecutedStep || null;
 
-    // 初始化步骤记录
-    WORKFLOW_STEPS.forEach((step, index) => {
-      stepOps.create(this.taskId, step.name, index);
+    const previousStepMap = new Map(
+      Array.isArray(manifest?.steps)
+        ? manifest.steps.map((step) => [step.stepKey, step])
+        : []
+    );
+
+    for (const [stepKey, stepState] of previousStepMap.entries()) {
+      this.runtimeStepMeta[stepKey] = {
+        inputPaths: Array.isArray(stepState.inputPaths) ? stepState.inputPaths : [],
+        outputPaths: Array.isArray(stepState.outputPaths) ? stepState.outputPaths : []
+      };
+    }
+
+    const rows = new Map(stepOps.getByTask(this.taskId).map((step) => [step.step_key, step]));
+    const artifactState = manifest.artifacts || {};
+
+    if (fileExists(rows.get('transcode')?.output_path)) {
+      this.audioPath = rows.get('transcode').output_path;
+    } else if (fileExists(artifactState.audioPath)) {
+      this.audioPath = artifactState.audioPath;
+    }
+
+    if (rows.get('upload')?.output_path) {
+      this.cosUrl = rows.get('upload').output_path;
+    } else if (artifactState.cosUrl) {
+      this.cosUrl = artifactState.cosUrl;
+    }
+
+    if (fileExists(rows.get('asr')?.output_path)) {
+      this.srtPath = rows.get('asr').output_path;
+    } else if (fileExists(artifactState.srtPath)) {
+      this.srtPath = artifactState.srtPath;
+    }
+
+    if (dirExists(rows.get('split_srt')?.output_path)) {
+      this.splitDir = rows.get('split_srt').output_path;
+      this.mergedDir = path.join(this.splitDir, '\u5408\u5e76\u5b57\u5e55');
+      this.fullTranscriptPath = artifactState.fullTranscriptPath || path.join(this.splitDir, '__\u5b8c\u6574\u5b57\u5e55.txt');
+    } else if (dirExists(artifactState.splitDir)) {
+      this.splitDir = artifactState.splitDir;
+      this.mergedDir = artifactState.mergedDir || path.join(this.splitDir, '\u5408\u5e76\u5b57\u5e55');
+      this.fullTranscriptPath = artifactState.fullTranscriptPath || path.join(this.splitDir, '__\u5b8c\u6574\u5b57\u5e55.txt');
+    }
+
+    if (dirExists(rows.get('merge_srt')?.output_path)) {
+      this.mergedDir = rows.get('merge_srt').output_path;
+    } else if (dirExists(artifactState.mergedDir)) {
+      this.mergedDir = artifactState.mergedDir;
+    }
+
+    if (dirExists(rows.get('summary_parts')?.output_path)) {
+      this.summaryDir = rows.get('summary_parts').output_path;
+    } else if (dirExists(artifactState.summaryDir)) {
+      this.summaryDir = artifactState.summaryDir;
+    }
+
+    if (fileExists(rows.get('summary_merge')?.output_path)) {
+      this.mergedSummaryPath = rows.get('summary_merge').output_path;
+    } else if (fileExists(artifactState.mergedSummaryPath)) {
+      this.mergedSummaryPath = artifactState.mergedSummaryPath;
+    }
+
+    if (fileExists(rows.get('article')?.output_path)) {
+      this.articlePath = rows.get('article').output_path;
+    } else if (fileExists(artifactState.articlePath)) {
+      this.articlePath = artifactState.articlePath;
+    }
+
+    if (fileExists(artifactState.articleHtmlPath)) {
+      this.articleHtmlPath = artifactState.articleHtmlPath;
+    }
+
+    if (fileExists(rows.get('image_article')?.output_path)) {
+      this.imageArticlePath = rows.get('image_article').output_path;
+    } else if (fileExists(artifactState.imageArticlePath)) {
+      this.imageArticlePath = artifactState.imageArticlePath;
+    }
+
+    if (fileExists(rows.get('cover')?.output_path)) {
+      this.coverPath = rows.get('cover').output_path;
+    } else if (fileExists(artifactState.coverPath)) {
+      this.coverPath = artifactState.coverPath;
+    }
+
+    if (fileExists(rows.get('timeline')?.output_path)) {
+      this.timelinePath = rows.get('timeline').output_path;
+    } else if (fileExists(artifactState.timelinePath)) {
+      this.timelinePath = artifactState.timelinePath;
+    }
+
+    if (fileExists(rows.get('clips')?.output_path)) {
+      this.clipsPath = rows.get('clips').output_path;
+    } else if (fileExists(artifactState.clipsPath)) {
+      this.clipsPath = artifactState.clipsPath;
+    }
+
+    if (fileExists(artifactState.fullTranscriptPath)) {
+      this.fullTranscriptPath = artifactState.fullTranscriptPath;
+    }
+  }
+
+  resolveRange() {
+    if (this.mode === 'full') {
+      return {
+        startIndex: 0,
+        endIndex: WORKFLOW_STEPS.length - 1
+      };
+    }
+
+    const startIndex = getStepIndex(this.startFromStep);
+    if (startIndex < 0) {
+      throw new Error('\u7f3a\u5c11\u6709\u6548\u7684 startFromStep');
+    }
+
+    if (this.mode === 'step_only') {
+      if (this.endAtStep && this.endAtStep !== this.startFromStep) {
+        throw new Error('step_only \u6a21\u5f0f\u8981\u6c42 startFromStep \u4e0e endAtStep \u76f8\u540c');
+      }
+
+      return {
+        startIndex,
+        endIndex: startIndex
+      };
+    }
+
+    const endIndex = this.endAtStep ? getStepIndex(this.endAtStep) : WORKFLOW_STEPS.length - 1;
+    if (endIndex < startIndex) {
+      throw new Error('endAtStep \u4e0d\u80fd\u65e9\u4e8e startFromStep');
+    }
+
+    return {
+      startIndex,
+      endIndex
+    };
+  }
+
+  validateAiBindings(startIndex, endIndex) {
+    const taskKeys = Array.from(new Set(
+      WORKFLOW_STEPS
+        .slice(startIndex, endIndex + 1)
+        .map((step) => step.taskKey)
+        .filter(Boolean)
+    ));
+
+    const errors = [];
+    for (const taskKey of taskKeys) {
+      try {
+        aiConfig.getTaskModel(taskKey);
+      } catch (err) {
+        errors.push(err.message);
+      }
+    }
+
+    if (errors.length > 0) {
+      throw new Error(`\u6a21\u578b\u914d\u7f6e\u4e0d\u5b8c\u6574: ${errors.join('\uff1b')}`);
+    }
+  }
+
+  buildInvalidationSet(startIndex) {
+    const keys = new Set();
+
+    for (let index = startIndex; index < WORKFLOW_STEPS.length; index += 1) {
+      keys.add(WORKFLOW_STEPS[index].key);
+    }
+
+    for (const forceStepKey of this.forceSteps) {
+      const forceIndex = getStepIndex(forceStepKey);
+      if (forceIndex < 0) continue;
+      for (let index = forceIndex; index < WORKFLOW_STEPS.length; index += 1) {
+        keys.add(WORKFLOW_STEPS[index].key);
+      }
+    }
+
+    return keys;
+  }
+
+  clearStepArtifacts(stepKey) {
+    switch (stepKey) {
+      case 'upload':
+        this.cosUrl = null;
+        break;
+      default:
+        break;
+    }
+
+    delete this.uploadedOutputs[stepKey];
+  }
+
+  getCleanupPaths(stepKey) {
+    switch (stepKey) {
+      case 'transcode':
+        return [this.audioPath];
+      case 'upload':
+        return [];
+      case 'asr':
+        return [this.srtPath];
+      case 'split_srt':
+        return [this.splitDir];
+      case 'merge_srt':
+        return [this.mergedDir];
+      case 'summary_parts':
+        return [this.summaryDir];
+      case 'summary_merge':
+        return [this.mergedSummaryPath];
+      case 'article':
+        return [this.articlePath, this.articleHtmlPath];
+      case 'image_article':
+        return [this.imageArticlePath];
+      case 'cover':
+        return [this.coverPath];
+      case 'timeline':
+        return [this.timelinePath, this.fullTranscriptPath];
+      case 'clips':
+        return [this.clipsPath];
+      default:
+        return [];
+    }
+  }
+
+  invalidateFrom(startIndex) {
+    const stepKeys = Array.from(this.buildInvalidationSet(startIndex));
+    const defs = WORKFLOW_STEPS
+      .filter((step) => stepKeys.includes(step.key))
+      .sort((left, right) => right.order - left.order);
+
+    for (const step of defs) {
+      for (const targetPath of this.getCleanupPaths(step.key)) {
+        removePathSafe(targetPath);
+      }
+      this.clearStepArtifacts(step.key);
+    }
+
+    stepOps.resetByTaskKeys(this.taskId, stepKeys);
+    taskOps.update(this.taskId, {
+      current_step: null,
+      progress: calculateProgress(this.taskId),
+      error_message: null
+    });
+    this.syncState({
+      status: 'pending',
+      runMode: this.mode,
+      lastExecutedStep: this.lastExecutedStep
+    });
+  }
+
+  getDependencies(stepKey) {
+    switch (stepKey) {
+      case 'transcode':
+        return [{ label: '\u5a92\u4f53\u6587\u4ef6', type: 'file', value: this.videoPath }];
+      case 'upload':
+        return [{ label: '\u97f3\u9891\u6587\u4ef6', type: 'file', value: this.audioPath }];
+      case 'asr':
+        return [{ label: 'COS \u97f3\u9891\u5730\u5740', type: 'value', value: this.cosUrl }];
+      case 'split_srt':
+        return [{ label: '\u5b57\u5e55\u6587\u4ef6', type: 'file', value: this.srtPath }];
+      case 'merge_srt':
+        return [
+          { label: '\u62c6\u5206\u5b57\u5e55\u76ee\u5f55', type: 'dir', value: this.splitDir },
+          { label: 'metadata.json', type: 'file', value: path.join(this.splitDir, 'metadata.json') }
+        ];
+      case 'summary_parts':
+        return [{ label: '\u5408\u5e76\u5b57\u5e55\u76ee\u5f55', type: 'dir', value: this.mergedDir }];
+      case 'summary_merge':
+        return [{ label: '\u5206\u6bb5\u603b\u7ed3\u76ee\u5f55', type: 'dir', value: this.summaryDir }];
+      case 'article':
+      case 'image_article':
+        return [{ label: '\u5408\u5e76\u603b\u7ed3\u6587\u4ef6', type: 'file', value: this.mergedSummaryPath }];
+      case 'cover':
+        return [{ label: '\u751f\u56fe\u6587\u7ae0', type: 'file', value: this.imageArticlePath }];
+      case 'timeline':
+      case 'clips':
+        return [
+          { label: '\u62c6\u5206\u5b57\u5e55\u76ee\u5f55', type: 'dir', value: this.splitDir },
+          { label: 'metadata.json', type: 'file', value: path.join(this.splitDir, 'metadata.json') }
+        ];
+      default:
+        return [];
+    }
+  }
+
+  getStepOutputPaths(stepKey) {
+    switch (stepKey) {
+      case 'transcode':
+        return [this.audioPath];
+      case 'upload':
+        return this.cosUrl ? [this.cosUrl] : [];
+      case 'asr':
+        return [this.srtPath];
+      case 'split_srt':
+        return [this.splitDir];
+      case 'merge_srt':
+        return [this.mergedDir];
+      case 'summary_parts':
+        return [this.summaryDir];
+      case 'summary_merge':
+        return [this.mergedSummaryPath];
+      case 'article':
+        return [this.articlePath, this.articleHtmlPath].filter(Boolean);
+      case 'image_article':
+        return [this.imageArticlePath];
+      case 'cover':
+        return [this.coverPath];
+      case 'timeline':
+        return [this.timelinePath, this.fullTranscriptPath].filter(Boolean);
+      case 'clips':
+        return [this.clipsPath, this.fullTranscriptPath].filter(Boolean);
+      default:
+        return [];
+    }
+  }
+
+  validateStepDependencies(stepKey) {
+    const missing = [];
+
+    for (const dependency of this.getDependencies(stepKey)) {
+      if (dependency.type === 'file' && !fileExists(dependency.value)) {
+        missing.push(`${dependency.label}: ${dependency.value}`);
+      }
+      if (dependency.type === 'dir' && !dirExists(dependency.value)) {
+        missing.push(`${dependency.label}: ${dependency.value}`);
+      }
+      if (dependency.type === 'value' && !dependency.value) {
+        missing.push(`${dependency.label}`);
+      }
+    }
+
+    if (missing.length > 0) {
+      throw new Error(`\u7f3a\u5c11\u4f9d\u8d56\u8f93\u5165\uff0c\u65e0\u6cd5\u6267\u884c ${getStepByKey(stepKey).name}: ${missing.join('\uff1b')}`);
+    }
+  }
+
+  buildArtifactsSnapshot() {
+    return {
+      videoPath: this.videoPath,
+      audioPath: fileExists(this.audioPath) ? this.audioPath : null,
+      cosUrl: this.cosUrl || null,
+      srtPath: fileExists(this.srtPath) ? this.srtPath : null,
+      splitDir: dirExists(this.splitDir) ? this.splitDir : null,
+      mergedDir: dirExists(this.mergedDir) ? this.mergedDir : null,
+      summaryDir: dirExists(this.summaryDir) ? this.summaryDir : null,
+      fullTranscriptPath: fileExists(this.fullTranscriptPath) ? this.fullTranscriptPath : null,
+      mergedSummaryPath: fileExists(this.mergedSummaryPath) ? this.mergedSummaryPath : null,
+      articlePath: fileExists(this.articlePath) ? this.articlePath : null,
+      articleHtmlPath: fileExists(this.articleHtmlPath) ? this.articleHtmlPath : null,
+      imageArticlePath: fileExists(this.imageArticlePath) ? this.imageArticlePath : null,
+      coverPath: fileExists(this.coverPath) ? this.coverPath : null,
+      timelinePath: fileExists(this.timelinePath) ? this.timelinePath : null,
+      clipsPath: fileExists(this.clipsPath) ? this.clipsPath : null,
+      cosOutputs: this.uploadedOutputs
+    };
+  }
+
+  syncState(overrides = {}) {
+    const task = taskOps.get(this.taskId) || this.task;
+    const previous = readJsonFile(this.statePath) || this.stateCache || {};
+    const previousStepMap = new Map(
+      Array.isArray(previous.steps)
+        ? previous.steps.map((step) => [step.stepKey, step])
+        : []
+    );
+
+    const steps = stepOps.getByTask(this.taskId).map((row) => {
+      const previousStep = previousStepMap.get(row.step_key) || {};
+      const runtimeMeta = this.runtimeStepMeta[row.step_key] || {};
+
+      return {
+        stepKey: row.step_key,
+        stepName: row.step_name,
+        status: row.status,
+        attemptCount: Number(row.attempt_count) || 0,
+        inputPaths: runtimeMeta.inputPaths || previousStep.inputPaths || this.getDependencies(row.step_key).map((item) => item.value).filter(Boolean),
+        outputPaths: runtimeMeta.outputPaths || previousStep.outputPaths || this.getStepOutputPaths(row.step_key),
+        lastError: row.error_message || null,
+        startedAt: row.started_at || null,
+        completedAt: row.completed_at || null
+      };
     });
 
-    logger.info(`工作目录: ${this.workDir}`, this.taskId);
+    const payload = {
+      taskId: this.taskId,
+      videoName: this.task.video_name,
+      workDir: this.workDir,
+      timestamp: this.timestamp,
+      status: overrides.status || task.status || 'pending',
+      runMode: overrides.runMode || task.run_mode || this.mode,
+      lastExecutedStep: overrides.lastExecutedStep !== undefined
+        ? overrides.lastExecutedStep
+        : (this.lastExecutedStep || previous.lastExecutedStep || null),
+      artifacts: this.buildArtifactsSnapshot(),
+      steps
+    };
+
+    writeJsonFile(this.statePath, payload);
+    this.stateCache = payload;
   }
 
-  /**
-   * 更新进度
-   */
-  updateProgress(stepIndex, progress) {
-    const totalSteps = WORKFLOW_STEPS.length;
-    const baseProgress = Math.floor((stepIndex / totalSteps) * 100);
-    const stepProgress = Math.floor(progress / totalSteps);
-    taskOps.updateProgress(this.taskId, WORKFLOW_STEPS[stepIndex].name, baseProgress + stepProgress);
-  }
-
-  /**
-   * 步骤1: 视频转码
-   */
-  async stepTranscode() {
-    const stepIndex = 0;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      this.audioPath = await transcode.transcode(this.videoPath, this.workDir, this.taskId);
-      stepOps.complete(stepRecord.id, this.audioPath);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      throw err;
-    }
-  }
-
-  /**
-   * 步骤2: 上传COS
-   */
-  async stepUpload() {
-    const stepIndex = 1;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      this.cosUrl = await uploadCos.uploadAudio(this.audioPath, this.timestamp, this.taskId);
-      stepOps.complete(stepRecord.id, this.cosUrl);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      throw err;
-    }
-  }
-
-  /**
-   * 步骤3: ASR识别
-   */
-  async stepAsr() {
-    const stepIndex = 2;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      this.srtPath = path.join(this.workDir, `${this.videoName}.srt`);
-      await asr.performAsr(this.cosUrl, this.srtPath, this.taskId);
-      stepOps.complete(stepRecord.id, this.srtPath);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      throw err;
-    }
-  }
-
-  /**
-   * 步骤4: 拆分字幕
-   */
-  async stepSplitSrt() {
-    const stepIndex = 3;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      await splitSrt.splitSrt(this.srtPath, this.splitDir, this.taskId);
-      stepOps.complete(stepRecord.id, this.splitDir);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      throw err;
-    }
-  }
-
-  /**
-   * 步骤5: 合并字幕
-   */
-  async stepMergeSrt() {
-    const stepIndex = 4;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      await mergeSrt.mergeSrt(this.splitDir, this.mergedDir, this.taskId);
-      stepOps.complete(stepRecord.id, this.mergedDir);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      throw err;
-    }
-  }
-
-  /**
-   * 步骤6: 生成分段总结
-   */
-  async stepGenSummary() {
-    const stepIndex = 5;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      await genSummary.generateSummary(this.mergedDir, this.summaryDir, this.taskId);
-      stepOps.complete(stepRecord.id, this.summaryDir);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      throw err;
-    }
-  }
-
-  /**
-   * 步骤7: 合并总结
-   */
-  async stepMergeSummary() {
-    const stepIndex = 6;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      this.mergedSummaryPath = path.join(this.workDir, 'full_summary.md');
-      await mergeSummary.mergeSummary(this.summaryDir, this.mergedSummaryPath, this.taskId);
-      stepOps.complete(stepRecord.id, this.mergedSummaryPath);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      throw err;
-    }
-  }
-
-  /**
-   * 步骤8: 生成公众号文章
-   */
-  async stepGenArticle() {
-    const stepIndex = 7;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      this.articlePath = path.join(this.workDir, 'article.md');
-      await genArticle.generateArticle(this.mergedSummaryPath, this.articlePath, this.taskId);
-      stepOps.complete(stepRecord.id, this.articlePath);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      // 非必需步骤，继续
-      return false;
-    }
-  }
-
-  /**
-   * 步骤9: 生成生图文章
-   */
-  async stepGenImageArticle() {
-    const stepIndex = 8;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      this.imageArticlePath = path.join(this.workDir, 'image_article.md');
-      await genImageArticle.generateImageArticle(this.mergedSummaryPath, this.imageArticlePath, this.taskId);
-      stepOps.complete(stepRecord.id, this.imageArticlePath);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      // 非必需步骤，继续
-      return false;
-    }
-  }
-
-  /**
-   * 步骤10: 生成配图
-   */
-  async stepGenCover() {
-    const stepIndex = 9;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    if (!this.imageArticlePath || !fs.existsSync(this.imageArticlePath)) {
-      logger.warn('跳过配图生成：没有生图文章', this.taskId);
-      return false;
+  async uploadOutputToCos(localPath, stepKey) {
+    if (!fileExists(localPath)) {
+      return null;
     }
 
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
     try {
-      await genCover.generateCover(this.imageArticlePath, this.coverDir, this.taskId);
-      stepOps.complete(stepRecord.id, this.coverDir);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      // 非必需步骤，继续
-      return false;
-    }
-  }
-
-  /**
-   * 步骤11: 生成时间轴
-   */
-  async stepGenTimeline() {
-    const stepIndex = 10;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      this.timelinePath = path.join(this.workDir, 'timeline.md');
-      // 使用合并后的完整字幕
-      const fullSrtPath = path.join(this.workDir, 'full_srt.txt');
-      await mergeSrt.mergeAllSrt(this.splitDir, fullSrtPath, this.taskId);
-      await genTimeline.generateTimeline(fullSrtPath, this.timelinePath, this.taskId);
-      stepOps.complete(stepRecord.id, this.timelinePath);
-      this.updateProgress(stepIndex, 100);
-      return true;
-    } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      // 非必需步骤，继续
-      return false;
-    }
-  }
-
-  /**
-   * 步骤12: 生成短视频打点
-   */
-  async stepGenClips() {
-    const stepIndex = 11;
-    const step = WORKFLOW_STEPS[stepIndex];
-
-    logger.step(step.name, 'start', this.taskId);
-    const stepRecord = stepOps.getByTask(this.taskId)[stepIndex];
-    stepOps.start(stepRecord.id);
-
-    try {
-      this.clipsPath = path.join(this.workDir, 'clips.md');
-      const fullSrtPath = path.join(this.workDir, 'full_srt.txt');
-      if (!fs.existsSync(fullSrtPath)) {
-        await mergeSrt.mergeAllSrt(this.splitDir, fullSrtPath, this.taskId);
+      const url = await uploadCos.uploadGeneratedFile(localPath, this.timestamp, this.taskId);
+      if (!this.uploadedOutputs[stepKey]) {
+        this.uploadedOutputs[stepKey] = [];
       }
-      await genClips.generateClips(fullSrtPath, this.clipsPath, this.taskId);
-      stepOps.complete(stepRecord.id, this.clipsPath);
-      this.updateProgress(stepIndex, 100);
-      return true;
+      if (!this.uploadedOutputs[stepKey].includes(url)) {
+        this.uploadedOutputs[stepKey].push(url);
+      }
+      return url;
     } catch (err) {
-      stepOps.fail(stepRecord.id, err.message);
-      // 非必需步骤，继续
-      return false;
+      logger.warn(`\u8f93\u51fa\u6587\u4ef6\u4e0a\u4f20 COS \u5931\u8d25: ${err.message}`, this.taskId);
+      return null;
     }
   }
 
-  /**
-   * 执行完整工作流
-   */
-  async run() {
-    // 确保数据库已初始化
-    await ensureDbInit();
+  extractCoverPrompt() {
+    if (!fileExists(this.imageArticlePath)) {
+      return '';
+    }
 
-    logger.info('开始工作流', this.taskId);
-    taskOps.update(this.taskId, { status: 'processing' });
+    const article = fs.readFileSync(this.imageArticlePath, 'utf8');
+    const paragraphs = article.split(/\n\n+/).filter((item) => item.trim());
+
+    for (const paragraph of paragraphs) {
+      const match = paragraph.match(/^(图片|配图)[:：]\s*(.+)$/);
+      if (match) {
+        return match[2].trim();
+      }
+    }
+
+    return article.substring(0, 500).trim();
+  }
+
+  async runStepAction(stepKey) {
+    switch (stepKey) {
+      case 'transcode':
+        this.audioPath = await transcode.transcode(this.videoPath, this.workDir, this.taskId);
+        return {
+          outputPath: this.audioPath,
+          outputPaths: [this.audioPath]
+        };
+      case 'upload':
+        this.cosUrl = await uploadCos.uploadAudio(this.audioPath, this.timestamp, this.taskId);
+        this.uploadedOutputs.upload = [this.cosUrl];
+        return {
+          outputPath: this.cosUrl,
+          outputPaths: [this.cosUrl]
+        };
+      case 'asr':
+        await asr.performAsr(this.cosUrl, this.srtPath, this.taskId);
+        await this.uploadOutputToCos(this.srtPath, stepKey);
+        return {
+          outputPath: this.srtPath,
+          outputPaths: [this.srtPath]
+        };
+      case 'split_srt':
+        ensureDir(this.splitDir);
+        ensureDir(this.mergedDir);
+        splitSrt.splitSrt(this.srtPath, this.splitDir, this.taskId);
+        return {
+          outputPath: this.splitDir,
+          outputPaths: [this.splitDir]
+        };
+      case 'merge_srt':
+        ensureDir(this.mergedDir);
+        mergeSrt.mergeSrt(this.splitDir, this.mergedDir, this.taskId);
+        return {
+          outputPath: this.mergedDir,
+          outputPaths: [this.mergedDir]
+        };
+      case 'summary_parts':
+        ensureDir(this.summaryDir);
+        await genSummary.generateSummary(this.mergedDir, this.summaryDir, this.taskId);
+        return {
+          outputPath: this.summaryDir,
+          outputPaths: [this.summaryDir]
+        };
+      case 'summary_merge':
+        mergeSummary.mergeSummary(this.summaryDir, this.mergedSummaryPath, this.taskId);
+        await this.uploadOutputToCos(this.mergedSummaryPath, stepKey);
+        return {
+          outputPath: this.mergedSummaryPath,
+          outputPaths: [this.mergedSummaryPath]
+        };
+      case 'article':
+        await genArticle.generateArticle(this.mergedSummaryPath, this.articlePath, this.taskId);
+        renderHtml.renderArticleHtml(this.articlePath, this.articleHtmlPath, this.taskId);
+        await this.uploadOutputToCos(this.articlePath, stepKey);
+        await this.uploadOutputToCos(this.articleHtmlPath, stepKey);
+        return {
+          outputPath: this.articlePath,
+          outputPaths: [this.articlePath, this.articleHtmlPath]
+        };
+      case 'image_article':
+        await genImageArticle.generateImageArticle(this.mergedSummaryPath, this.imageArticlePath, this.taskId);
+        await this.uploadOutputToCos(this.imageArticlePath, stepKey);
+        return {
+          outputPath: this.imageArticlePath,
+          outputPaths: [this.imageArticlePath]
+        };
+      case 'cover': {
+        const prompt = this.extractCoverPrompt();
+        if (!prompt) {
+          throw new Error('\u7f3a\u5c11\u53ef\u7528\u4e8e\u751f\u6210\u914d\u56fe\u7684\u63d0\u793a\u8bcd\u5185\u5bb9');
+        }
+        await genCover.generateSingleCover(prompt, this.coverPath, this.taskId);
+        await this.uploadOutputToCos(this.coverPath, stepKey);
+        return {
+          outputPath: this.coverPath,
+          outputPaths: [this.coverPath]
+        };
+      }
+      case 'timeline':
+        if (!fileExists(this.fullTranscriptPath)) {
+          mergeSrt.mergeAllSrt(this.splitDir, this.fullTranscriptPath, this.taskId);
+        }
+        await genTimeline.generateTimeline(this.fullTranscriptPath, this.timelinePath, this.taskId);
+        await this.uploadOutputToCos(this.timelinePath, stepKey);
+        return {
+          outputPath: this.timelinePath,
+          outputPaths: [this.timelinePath, this.fullTranscriptPath]
+        };
+      case 'clips':
+        if (!fileExists(this.fullTranscriptPath)) {
+          mergeSrt.mergeAllSrt(this.splitDir, this.fullTranscriptPath, this.taskId);
+        }
+        await genClips.generateClips(this.fullTranscriptPath, this.clipsPath, this.taskId);
+        await this.uploadOutputToCos(this.clipsPath, stepKey);
+        return {
+          outputPath: this.clipsPath,
+          outputPaths: [this.clipsPath, this.fullTranscriptPath]
+        };
+      default:
+        throw new Error(`\u672a\u77e5\u6b65\u9aa4: ${stepKey}`);
+    }
+  }
+
+  async executeStep(step) {
+    const row = stepOps.getByTaskKey(this.taskId, step.key);
+    if (!row) {
+      throw new Error(`\u7f3a\u5c11\u6b65\u9aa4\u8bb0\u5f55: ${step.key}`);
+    }
+
+    this.validateStepDependencies(step.key);
+
+    const inputPaths = this.getDependencies(step.key)
+      .map((item) => item.value)
+      .filter(Boolean);
+
+    this.runtimeStepMeta[step.key] = {
+      inputPaths,
+      outputPaths: this.getStepOutputPaths(step.key)
+    };
+
+    logger.step(step.name, 'start', this.taskId);
+    stepOps.start(row.id);
+    taskOps.update(this.taskId, {
+      status: 'processing',
+      current_step: step.name,
+      error_message: null,
+      run_mode: this.mode,
+      progress: calculateProgress(this.taskId)
+    });
+    this.lastExecutedStep = step.key;
+    this.syncState({
+      status: 'processing',
+      runMode: this.mode,
+      lastExecutedStep: step.key
+    });
 
     try {
-      this.init();
-
-      // 必需步骤
-      await this.stepTranscode();
-      await this.stepUpload();
-      await this.stepAsr();
-      await this.stepSplitSrt();
-      await this.stepMergeSrt();
-      await this.stepGenSummary();
-      await this.stepMergeSummary();
-
-      // 可选步骤
-      await this.stepGenArticle();
-      await this.stepGenImageArticle();
-      await this.stepGenCover();
-      await this.stepGenTimeline();
-      await this.stepGenClips();
-
-      // 完成
+      const result = await this.runStepAction(step.key);
+      this.runtimeStepMeta[step.key].outputPaths = result.outputPaths || this.getStepOutputPaths(step.key);
+      stepOps.complete(row.id, result.outputPath || null);
       taskOps.update(this.taskId, {
-        status: 'completed',
-        progress: 100
+        current_step: step.name,
+        progress: calculateProgress(this.taskId)
+      });
+      this.syncState({
+        status: 'processing',
+        runMode: this.mode,
+        lastExecutedStep: step.key
+      });
+      logger.step(step.name, 'complete', this.taskId);
+      return result;
+    } catch (err) {
+      stepOps.fail(row.id, err.message);
+      taskOps.update(this.taskId, {
+        status: 'failed',
+        current_step: step.name,
+        error_message: err.message,
+        progress: calculateProgress(this.taskId)
+      });
+      this.runtimeStepMeta[step.key].outputPaths = this.getStepOutputPaths(step.key);
+      this.syncState({
+        status: 'failed',
+        runMode: this.mode,
+        lastExecutedStep: step.key
+      });
+      logger.step(step.name, 'fail', this.taskId);
+      throw err;
+    }
+  }
+
+  async run() {
+    await this.init();
+
+    const { startIndex, endIndex } = this.resolveRange();
+    this.validateAiBindings(startIndex, endIndex);
+    this.invalidateFrom(startIndex);
+
+    taskOps.update(this.taskId, {
+      status: 'processing',
+      run_mode: this.mode,
+      current_step: null,
+      progress: calculateProgress(this.taskId),
+      error_message: null
+    });
+    this.syncState({
+      status: 'processing',
+      runMode: this.mode,
+      lastExecutedStep: this.lastExecutedStep
+    });
+
+    logger.info(`\u5f00\u59cb\u5de5\u4f5c\u6d41 (${this.mode})`, this.taskId);
+
+    try {
+      for (let index = startIndex; index <= endIndex; index += 1) {
+        await this.executeStep(WORKFLOW_STEPS[index]);
+      }
+
+      const finalStatus = endIndex < WORKFLOW_STEPS.length - 1 || this.mode === 'step_only'
+        ? 'partial'
+        : 'completed';
+
+      taskOps.update(this.taskId, {
+        status: finalStatus,
+        current_step: getStepByKey(WORKFLOW_STEPS[endIndex].key).name,
+        progress: finalStatus === 'completed' ? 100 : calculateProgress(this.taskId),
+        error_message: null,
+        run_mode: this.mode
       });
 
-      logger.success('工作流完成', this.taskId);
+      this.syncState({
+        status: finalStatus,
+        runMode: this.mode,
+        lastExecutedStep: WORKFLOW_STEPS[endIndex].key
+      });
+
+      logger.success(`\u5de5\u4f5c\u6d41${finalStatus === 'completed' ? '\u5b8c\u6210' : '\u90e8\u5206\u5b8c\u6210'}`, this.taskId);
 
       return {
         success: true,
+        status: finalStatus,
         workDir: this.workDir,
-        outputs: {
-          audio: this.audioPath,
-          srt: this.srtPath,
-          summary: this.mergedSummaryPath,
-          article: this.articlePath,
-          imageArticle: this.imageArticlePath,
-          covers: this.coverDir,
-          timeline: this.timelinePath,
-          clips: this.clipsPath
-        }
+        outputs: this.buildArtifactsSnapshot()
       };
     } catch (err) {
-      taskOps.update(this.taskId, {
-        status: 'failed',
-        error_message: err.message
-      });
-
-      logger.error(`工作流失败: ${err.message}`, this.taskId);
-
+      logger.error(`\u5de5\u4f5c\u6d41\u5931\u8d25: ${err.message}`, this.taskId);
       return {
         success: false,
+        status: 'failed',
         error: err.message,
         workDir: this.workDir
       };
@@ -466,40 +848,52 @@ class Workflow {
   }
 }
 
-/**
- * 创建并运行工作流
- */
-const runWorkflow = async (taskId, videoPath) => {
-  const workflow = new Workflow(taskId, videoPath);
-  return await workflow.run();
-};
+async function runWorkflow(taskId, videoPath, options = {}) {
+  await ensureDbInit();
+  const task = taskOps.get(taskId) || {
+    id: taskId,
+    video_path: videoPath,
+    video_name: path.basename(videoPath),
+    work_dir: path.dirname(videoPath),
+    state_path: path.join(path.dirname(videoPath), 'workflow-state.json'),
+    status: 'pending'
+  };
 
-// 命令行调用
+  const workflow = new Workflow(task, options);
+  return workflow.run();
+}
+
+async function ensureWorkflowState(task) {
+  await ensureDbInit();
+  const workflow = new Workflow(task, {
+    mode: task.run_mode || 'full'
+  });
+  await workflow.init();
+  return workflow.statePath;
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.length < 1) {
-    console.log('用法: node workflow.js <视频文件路径> [任务ID]');
+    console.log('Usage: node workflow.js <media_path> [task_id]');
     process.exit(1);
   }
 
   const videoPath = args[0];
-  const taskId = args[1] || require('uuid').v4();
+  const taskId = args[1] || uuidv4();
 
-  // 主函数
   (async () => {
     try {
-      // 初始化数据库
       await ensureDbInit();
-
-      // 创建任务记录
-      taskOps.create(taskId, require('path').basename(videoPath), videoPath);
-
-      // 运行工作流
-      const result = await runWorkflow(taskId, videoPath);
+      taskOps.create(taskId, path.basename(videoPath), videoPath, {
+        workDir: path.dirname(videoPath),
+        statePath: path.join(path.dirname(videoPath), 'workflow-state.json')
+      });
+      const result = await runWorkflow(taskId, videoPath, { mode: 'full' });
       console.log(JSON.stringify(result, null, 2));
       process.exit(result.success ? 0 : 1);
     } catch (err) {
-      console.error(`错误: ${err.message}`);
+      console.error(err.message);
       process.exit(1);
     }
   })();
@@ -507,6 +901,11 @@ if (require.main === module) {
 
 module.exports = {
   Workflow,
+  WORKFLOW_STEPS,
+  getStepByKey,
+  getStepIndex,
+  findResumeStepKey,
+  ensureWorkflowState,
   runWorkflow,
-  WORKFLOW_STEPS
+  toAbsoluteFolderName
 };
