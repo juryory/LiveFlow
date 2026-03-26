@@ -9,6 +9,7 @@ const config = require('../config');
 const logger = require('../utils/logger');
 const { initDatabase, closeDatabase, settingsOps } = require('./database');
 const { settingsStore } = require('../config/settingsStore');
+const { redirectSettingsPageIfUnauthorized } = require('../utils/settingsAuth');
 
 // 创建Express应用
 const app = express();
@@ -16,6 +17,9 @@ const app = express();
 // 中间件
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.get('/settings.html', redirectSettingsPageIfUnauthorized, (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'settings.html'));
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 // 静态文件访问 - 上传目录
@@ -26,11 +30,13 @@ const uploadRoutes = require('./routes/upload');
 const workflowRoutes = require('./routes/workflow');
 const filesRoutes = require('./routes/files');
 const settingsRoutes = require('./routes/settings');
+const cosFilesRoutes = require('./routes/cos_files');
 
 app.use('/api', uploadRoutes);
 app.use('/api', workflowRoutes);
 app.use('/api', filesRoutes);
 app.use('/api', settingsRoutes);
+app.use('/api', cosFilesRoutes);
 
 // 健康检查
 app.get('/health', (req, res) => {
@@ -40,6 +46,11 @@ app.get('/health', (req, res) => {
 // 主页
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// COS文件浏览页
+app.get('/cos-files', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'cos-files.html'));
 });
 
 // 错误处理

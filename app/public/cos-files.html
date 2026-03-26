@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LiveFlow - 文件浏览</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <style>
+    .cos-layout {
+      display: flex;
+      gap: 20px;
+      min-height: 600px;
+    }
+
+    .cos-sidebar {
+      width: 240px;
+      flex-shrink: 0;
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .cos-sidebar-title {
+      padding: 14px 16px;
+      font-weight: 600;
+      font-size: 0.9em;
+      color: #374151;
+      border-bottom: 1px solid #e5e7eb;
+      background: #f9fafb;
+    }
+
+    .folder-list {
+      list-style: none;
+      overflow-y: auto;
+      flex: 1;
+    }
+
+    .folder-item {
+      padding: 10px 16px;
+      cursor: pointer;
+      font-size: 0.88em;
+      color: #374151;
+      border-bottom: 1px solid #f3f4f6;
+      transition: background 0.15s;
+      word-break: break-all;
+    }
+
+    .folder-item:hover {
+      background: #eff6ff;
+      color: #1d4ed8;
+    }
+
+    .folder-item.active {
+      background: #dbeafe;
+      color: #1d4ed8;
+      font-weight: 600;
+    }
+
+    .cos-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .cos-file-panel,
+    .cos-preview-panel {
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      padding: 20px;
+    }
+
+    .cos-file-panel {
+      min-height: 200px;
+    }
+
+    .cos-preview-panel {
+      flex: 1;
+      min-height: 300px;
+    }
+
+    .panel-title {
+      font-weight: 600;
+      color: #1f2937;
+      margin-bottom: 14px;
+      font-size: 1em;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .cos-file-list {
+      list-style: none;
+    }
+
+    .cos-file-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: 1px solid #e5e7eb;
+      margin-bottom: 6px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .cos-file-item:hover {
+      background: #f9fafb;
+    }
+
+    .cos-file-item.active {
+      background: #eff6ff;
+      border-color: #93c5fd;
+    }
+
+    .cos-file-name {
+      flex: 1;
+      font-size: 0.9em;
+      color: #374151;
+      word-break: break-all;
+    }
+
+    .cos-file-size {
+      font-size: 0.82em;
+      color: #9ca3af;
+      white-space: nowrap;
+    }
+
+    .cos-file-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .cos-preview-content {
+      min-height: 200px;
+      color: #374151;
+    }
+
+    .cos-preview-content img {
+      max-width: 100%;
+      border-radius: 6px;
+    }
+
+    .cos-preview-empty {
+      color: #9ca3af;
+      text-align: center;
+      padding: 40px;
+      font-size: 0.95em;
+    }
+
+    .markdown-body {
+      font-size: 0.95em;
+      line-height: 1.7;
+      color: #374151;
+    }
+
+    .markdown-body h1, .markdown-body h2, .markdown-body h3 {
+      margin-top: 16px;
+      margin-bottom: 8px;
+      color: #1f2937;
+    }
+
+    .markdown-body p {
+      margin-bottom: 10px;
+    }
+
+    .markdown-body code {
+      background: #f3f4f6;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: monospace;
+      font-size: 0.9em;
+    }
+
+    .markdown-body pre {
+      background: #1f2937;
+      color: #e5e7eb;
+      padding: 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: monospace;
+      font-size: 0.88em;
+    }
+
+    .markdown-body pre code {
+      background: none;
+      padding: 0;
+    }
+
+    .text-preview {
+      background: #1f2937;
+      color: #e5e7eb;
+      padding: 16px;
+      border-radius: 8px;
+      font-family: monospace;
+      font-size: 0.88em;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 500px;
+      overflow-y: auto;
+    }
+
+    .preview-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
+    .loading-indicator {
+      text-align: center;
+      padding: 30px;
+      color: #6b7280;
+    }
+
+    .error-message {
+      color: #dc2626;
+      padding: 16px;
+      background: #fee2e2;
+      border-radius: 8px;
+      font-size: 0.9em;
+    }
+
+    .nav-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #2563eb;
+      text-decoration: none;
+      font-size: 0.9em;
+      margin-bottom: 16px;
+    }
+
+    .nav-back:hover {
+      text-decoration: underline;
+    }
+
+    @media print {
+      .cos-sidebar, .cos-file-panel, .preview-actions, .nav-back, header {
+        display: none !important;
+      }
+      .cos-layout {
+        display: block;
+      }
+      .cos-preview-panel {
+        box-shadow: none;
+        padding: 0;
+      }
+    }
+
+    @media (max-width: 768px) {
+      .cos-layout {
+        flex-direction: column;
+      }
+      .cos-sidebar {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+        <div>
+          <h1>LiveFlow</h1>
+          <p class="subtitle">文件浏览</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <a href="/" style="color:#2563eb;font-size:0.9em;text-decoration:none;padding:6px 14px;border:1px solid #2563eb;border-radius:6px;">返回主页</a>
+          <a href="/settings.html" style="color:#6b7280;font-size:1.4em;text-decoration:none;padding:8px;" title="系统设置">&#9881;</a>
+        </div>
+      </div>
+    </header>
+
+    <div id="main-error" class="error-message" style="display:none;margin-bottom:16px;"></div>
+
+    <div class="cos-layout">
+      <!-- 侧边栏：文件夹列表 -->
+      <aside class="cos-sidebar">
+        <div class="cos-sidebar-title">文件夹列表</div>
+        <ul class="folder-list" id="folder-list">
+          <li style="padding:16px;color:#9ca3af;font-size:0.9em;">加载中...</li>
+        </ul>
+      </aside>
+
+      <!-- 主区域 -->
+      <main class="cos-main">
+        <!-- 文件列表面板 -->
+        <div class="cos-file-panel">
+          <div class="panel-title">
+            <span id="file-panel-title">请选择文件夹</span>
+          </div>
+          <ul class="cos-file-list" id="file-list">
+            <p class="cos-preview-empty">请在左侧选择一个文件夹</p>
+          </ul>
+        </div>
+
+        <!-- 预览面板 -->
+        <div class="cos-preview-panel">
+          <div class="panel-title">
+            <span id="preview-title">文件预览</span>
+            <div class="preview-actions" id="preview-actions" style="margin-bottom:0;"></div>
+          </div>
+          <div class="cos-preview-content" id="preview-content">
+            <p class="cos-preview-empty">选择文件后在此预览内容</p>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="notification-container"></div>
+
+  <script>
+    const API_BASE = '/api';
+    let selectedFolder = null;
+    let selectedFile = null;
+    let currentFileExt = null;
+    let currentFileContent = null;
+    let currentFileName = null;
+    let currentDownloadUrl = null;
+
+    // ─── Utilities ─────────────────────────────────────────────────────────────
+
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text || '';
+      return div.innerHTML;
+    }
+
+    function formatSize(bytes) {
+      if (!bytes) return '-';
+      const units = ['B', 'KB', 'MB', 'GB'];
+      let size = Number(bytes);
+      let i = 0;
+      while (size >= 1024 && i < units.length - 1) { size /= 1024; i++; }
+      return `${size.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+    }
+
+    function showNotification(message, type = 'info') {
+      const container = document.getElementById('notification-container');
+      const el = document.createElement('div');
+      el.className = `notification notification-${type}`;
+      el.textContent = message;
+      container.appendChild(el);
+      requestAnimationFrame(() => el.classList.add('notification-show'));
+      setTimeout(() => {
+        el.classList.remove('notification-show');
+        el.classList.add('notification-hide');
+        setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 400);
+      }, 3000);
+    }
+
+    async function fetchJson(url) {
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '请求失败');
+      return data;
+    }
+
+    // ─── Load Folders ──────────────────────────────────────────────────────────
+
+    async function loadFolders() {
+      try {
+        const data = await fetchJson(`${API_BASE}/cos-files`);
+        renderFolderList(data.folders || []);
+      } catch (err) {
+        document.getElementById('main-error').style.display = 'block';
+        document.getElementById('main-error').textContent = `无法加载COS文件列表: ${err.message}`;
+        document.getElementById('folder-list').innerHTML =
+          '<li style="padding:16px;color:#dc2626;font-size:0.9em;">加载失败</li>';
+      }
+    }
+
+    function renderFolderList(folders) {
+      const list = document.getElementById('folder-list');
+      if (folders.length === 0) {
+        list.innerHTML = '<li style="padding:16px;color:#9ca3af;font-size:0.9em;">暂无文件夹</li>';
+        return;
+      }
+      list.innerHTML = folders.map((folder) => `
+        <li class="folder-item" data-name="${escapeHtml(folder.name)}" onclick="selectFolder('${escapeHtml(folder.name)}')">
+          📁 ${escapeHtml(folder.name)}
+          <span style="color:#9ca3af;font-size:0.8em;display:block;margin-top:2px;">${folder.files.length} 个文件</span>
+        </li>
+      `).join('');
+      // Store folder data
+      window._cosfolders = {};
+      folders.forEach((f) => { window._cosfolders[f.name] = f.files; });
+    }
+
+    function selectFolder(folderName) {
+      selectedFolder = folderName;
+      selectedFile = null;
+      currentFileContent = null;
+      currentDownloadUrl = null;
+
+      // Update sidebar active state
+      document.querySelectorAll('.folder-item').forEach((el) => {
+        el.classList.toggle('active', el.dataset.name === folderName);
+      });
+
+      // Render file list
+      const files = (window._cosfolders || {})[folderName] || [];
+      document.getElementById('file-panel-title').textContent = `文件夹: ${folderName} (${files.length} 个文件)`;
+      renderFileList(files);
+
+      // Clear preview
+      document.getElementById('preview-title').textContent = '文件预览';
+      document.getElementById('preview-actions').innerHTML = '';
+      document.getElementById('preview-content').innerHTML =
+        '<p class="cos-preview-empty">选择文件后在此预览内容</p>';
+    }
+
+    function renderFileList(files) {
+      const list = document.getElementById('file-list');
+      if (files.length === 0) {
+        list.innerHTML = '<p class="cos-preview-empty">此文件夹暂无文件</p>';
+        return;
+      }
+      list.innerHTML = files.map((file) => {
+        const ext = file.name.split('.').pop().toLowerCase();
+        const icon = getFileIcon(file.name, ext);
+        return `
+          <li class="cos-file-item" data-key="${escapeHtml(file.key)}" data-name="${escapeHtml(file.name)}"
+              onclick="selectFile('${escapeHtml(file.name)}')">
+            <span>${icon}</span>
+            <span class="cos-file-name">${escapeHtml(file.name)}</span>
+            <span class="cos-file-size">${formatSize(file.size)}</span>
+          </li>
+        `;
+      }).join('');
+    }
+
+    function getFileIcon(name, ext) {
+      const map = {
+        mp4: '🎬', mov: '🎬', avi: '🎬', mkv: '🎬',
+        mp3: '🎵', wav: '🎵',
+        srt: '📜', txt: '📄', md: '📄', html: '🌐', json: '🛠️',
+        png: '🖼️', jpg: '🖼️', jpeg: '🖼️', gif: '🖼️', webp: '🖼️',
+        pdf: '📕'
+      };
+      return map[ext] || '📄';
+    }
+
+    // ─── File Preview ──────────────────────────────────────────────────────────
+
+    async function selectFile(filename) {
+      if (!selectedFolder) return;
+      selectedFile = filename;
+      currentFileName = filename;
+      currentFileExt = filename.split('.').pop().toLowerCase();
+      currentFileContent = null;
+      currentDownloadUrl = null;
+
+      // Update file list active state
+      document.querySelectorAll('.cos-file-item').forEach((el) => {
+        el.classList.toggle('active', el.dataset.name === filename);
+      });
+
+      document.getElementById('preview-title').textContent = filename;
+      document.getElementById('preview-content').innerHTML =
+        '<div class="loading-indicator">加载中...</div>';
+      document.getElementById('preview-actions').innerHTML = '';
+
+      try {
+        const data = await fetchJson(
+          `${API_BASE}/cos-files/${encodeURIComponent(selectedFolder)}/${encodeURIComponent(filename)}`
+        );
+
+        if (data.content !== undefined) {
+          currentFileContent = data.content;
+          renderTextPreview(filename, currentFileExt, data.content);
+        } else if (data.downloadUrl) {
+          currentDownloadUrl = data.downloadUrl;
+          renderBinaryPreview(filename, currentFileExt, data.downloadUrl);
+        }
+
+        renderPreviewActions(filename, currentFileExt);
+      } catch (err) {
+        document.getElementById('preview-content').innerHTML =
+          `<div class="error-message">加载失败: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function renderTextPreview(filename, ext, content) {
+      const previewEl = document.getElementById('preview-content');
+      if (ext === 'md') {
+        previewEl.innerHTML = `<div class="markdown-body">${marked.parse(content)}</div>`;
+      } else if (ext === 'html') {
+        const blob = new Blob([content], { type: 'text/html;charset=utf-8' });
+        const blobUrl = URL.createObjectURL(blob);
+        previewEl.innerHTML = `<iframe src="${blobUrl}" sandbox="allow-same-origin allow-scripts" style="width:100%;min-height:480px;border:1px solid #e5e7eb;border-radius:8px;" onload="URL.revokeObjectURL('${blobUrl}')"></iframe>`;
+      } else {
+        previewEl.innerHTML = `<pre class="text-preview">${escapeHtml(content)}</pre>`;
+      }
+    }
+
+    function renderBinaryPreview(filename, ext, url) {
+      const previewEl = document.getElementById('preview-content');
+      const imageExts = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'];
+      const audioExts = ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac'];
+      if (imageExts.includes(ext)) {
+        previewEl.innerHTML = `<img src="${escapeHtml(url)}" alt="${escapeHtml(filename)}" style="max-width:100%;border-radius:8px;">`;
+      } else if (audioExts.includes(ext)) {
+        previewEl.innerHTML = `<div style="padding:24px 0;"><audio controls style="width:100%;"><source src="${escapeHtml(url)}" type="audio/${ext === 'mp3' ? 'mpeg' : ext}"><p style="color:#9ca3af;">您的浏览器不支持音频播放</p></audio></div>`;
+      } else {
+        previewEl.innerHTML = `<p class="cos-preview-empty">此文件类型不支持预览，请下载查看</p>`;
+      }
+    }
+
+    function renderPreviewActions(filename, ext) {
+      const actionsEl = document.getElementById('preview-actions');
+      const buttons = [];
+      const audioExts = ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac'];
+
+      if (ext === 'srt') {
+        if (currentFileContent !== null) {
+          buttons.push(`<button class="btn secondary mini" onclick="downloadAs('srt')">下载 .srt</button>`);
+          buttons.push(`<button class="btn secondary mini" onclick="downloadAs('txt')">下载 .txt</button>`);
+        }
+      } else if (ext === 'md') {
+        if (currentFileContent !== null) {
+          buttons.push(`<button class="btn secondary mini" onclick="downloadAs('md')">下载 .md</button>`);
+          buttons.push(`<button class="btn secondary mini" onclick="downloadMdAsWord()">下载 .word</button>`);
+          buttons.push(`<button class="btn secondary mini" onclick="printToPdf()">下载 .pdf</button>`);
+        }
+      } else if (ext === 'html') {
+        if (currentFileContent !== null) {
+          buttons.push(`<button class="btn secondary mini" onclick="downloadAs('html')">下载 .html</button>`);
+        }
+      } else if (audioExts.includes(ext)) {
+        // 不提供下载
+      } else if (currentDownloadUrl) {
+        buttons.push(`<a href="${escapeHtml(currentDownloadUrl)}" target="_blank" class="btn secondary mini" download>下载文件</a>`);
+      }
+
+      actionsEl.innerHTML = buttons.join('');
+    }
+
+    // ─── Download / Export ─────────────────────────────────────────────────────
+
+    function downloadAs(targetExt) {
+      if (!currentFileContent || !currentFileName) return;
+      const baseName = currentFileName.replace(/\.[^.]+$/, '');
+      const blob = new Blob([currentFileContent], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${baseName}.${targetExt}`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    function downloadMdAsWord() {
+      if (!currentFileContent || !currentFileName) return;
+      const baseName = currentFileName.replace(/\.[^.]+$/, '');
+      const htmlBody = marked.parse(currentFileContent);
+      const docHtml = `<html><head><meta charset="UTF-8"></head><body>${htmlBody}</body></html>`;
+      const blob = new Blob([docHtml], { type: 'application/msword' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${baseName}.doc`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    function printToPdf() {
+      window.print();
+    }
+
+    // ─── Init ──────────────────────────────────────────────────────────────────
+
+    loadFolders();
+  </script>
+</body>
+</html>

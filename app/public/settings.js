@@ -1,5 +1,6 @@
 const SCALAR_SETTING_KEYS = [
   'FFMPEG_PATH', 'YTDLP_PATH', 'PORT',
+  'SETTINGS_ACCESS_PASSWORD',
   'TENCENT_SECRET_ID', 'TENCENT_SECRET_KEY', 'TENCENT_REGION',
   'COS_BUCKET', 'COS_REGION',
   'ASR_ENGINE_MODEL_TYPE',
@@ -11,7 +12,7 @@ const SCALAR_SETTING_KEYS = [
   'AI_TEMPERATURE', 'AI_TOP_P', 'AI_MAX_TOKENS', 'AI_RETRY_COUNT', 'AI_RETRY_DELAY'
 ];
 
-const SECRET_KEYS = new Set(['TENCENT_SECRET_KEY', 'ALIYUN_API_KEY']);
+const SECRET_KEYS = new Set(['TENCENT_SECRET_KEY', 'ALIYUN_API_KEY', 'SETTINGS_ACCESS_PASSWORD']);
 
 const TASK_DEFINITIONS = [
   { key: 'summary', label: '分段总结', capability: 'text' },
@@ -96,7 +97,11 @@ async function requestJson(url, options = {}) {
   }
 
   if (!response.ok || data.success === false) {
-    throw new Error(data.error || text || `请求失败 (${response.status})`);
+    if (response.status === 401) {
+      window.location.href = '/settings-login.html';
+      throw new Error('Settings login expired. Please sign in again.');
+    }
+    throw new Error(data.error || text || `Request failed (${response.status})`);
   }
 
   return data;
@@ -699,6 +704,21 @@ async function loadSettings() {
   } catch (err) {
     console.error('加载设置失败:', err);
   }
+}
+
+async function logoutSettingsAuth() {
+  try {
+    await requestJson('/api/settings/auth/logout', { method: 'POST' });
+  } finally {
+    window.location.href = '/settings-login.html';
+  }
+}
+
+async function clearSettingsPassword() {
+  if (!confirm('Disable the password requirement for the settings page?')) return;
+  const input = document.getElementById('SETTINGS_ACCESS_PASSWORD');
+  if (input) input.value = '__CLEAR__';
+  await saveSettings();
 }
 
 async function saveSettings() {

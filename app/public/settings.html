@@ -120,6 +120,19 @@
     </section>
 
     <section class="settings-section">
+      <h2>Settings Access Password</h2>
+      <div class="form-group" style="max-width:420px;">
+        <label for="SETTINGS_ACCESS_PASSWORD">Password required for settings page</label>
+        <input type="password" id="SETTINGS_ACCESS_PASSWORD" placeholder="Leave empty to disable password">
+        <p class="hint">After saving, visiting <code>/settings.html</code> will require this password. Leave blank when already set to keep it unchanged.</p>
+      </div>
+      <div class="inline-actions">
+        <button class="btn secondary btn-sm" type="button" onclick="clearSettingsPassword()">Disable password</button>
+        <button class="btn secondary btn-sm" type="button" onclick="logoutSettingsAuth()">Log out of settings</button>
+      </div>
+    </section>
+
+    <section class="settings-section">
       <h2>腾讯云</h2>
       <div class="form-row">
         <div class="form-group">

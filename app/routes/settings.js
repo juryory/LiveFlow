@@ -24,6 +24,19 @@ const {
 } = require('../../config/aiProviderAdapters');
 const { settingsStore } = require('../../config/settingsStore');
 const logger = require('../../utils/logger');
+const {
+  normalizeStoredPassword,
+  isSettingsPasswordEnabled,
+  verifySettingsPassword,
+  createSettingsSession,
+  clearSettingsSession,
+  clearAllSettingsSessions,
+  attachSettingsAuthCookie,
+  clearSettingsAuthCookie,
+  parseCookies,
+  hasValidSettingsSession,
+  requireSettingsAuth
+} = require('../../utils/settingsAuth');
 
 const router = express.Router();
 const StsClient = tencentcloud.sts.v20180813.Client;
@@ -31,7 +44,8 @@ const AsrClient = tencentcloud.asr.v20190614.Client;
 
 const SECRET_KEYS = new Set([
   'TENCENT_SECRET_KEY',
-  'ALIYUN_API_KEY'
+  'ALIYUN_API_KEY',
+  'SETTINGS_ACCESS_PASSWORD'
 ]);
 
 const BASE_DEFAULTS = {
@@ -55,6 +69,7 @@ const BASE_DEFAULTS = {
   MODEL_C_BASE_URL: 'https://api.hunyuan.cloud.tencent.com/v1',
   ALIYUN_API_KEY: '',
   ALIYUN_BASE_URL: 'https://dashscope.aliyuncs.com/api/v1',
+  SETTINGS_ACCESS_PASSWORD: 'Aa112233.',
   SRT_SEGMENT_MINUTES: '20',
   SRT_OVERLAP_MINUTES: '1',
   AI_TEMPERATURE: '0.7',
@@ -138,6 +153,46 @@ function resolveIncomingSource(rawSource) {
   return normalizeSource(rawSource || {}, existing);
 }
 
+router.get('/settings/auth/status', (req, res) => {
+  res.json({
+    success: true,
+    enabled: isSettingsPasswordEnabled(),
+    authenticated: hasValidSettingsSession(req)
+  });
+});
+
+router.post('/settings/auth/login', (req, res) => {
+  try {
+    if (!isSettingsPasswordEnabled()) {
+      return res.json({ success: true, enabled: false, authenticated: true });
+    }
+
+    const password = req.body?.password || '';
+    if (!verifySettingsPassword(password)) {
+      return res.status(401).json({ success: false, error: '密码错误' });
+    }
+
+    const token = createSettingsSession();
+    attachSettingsAuthCookie(res, token);
+    return res.json({ success: true, enabled: true, authenticated: true });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/settings/auth/logout', (req, res) => {
+  try {
+    const cookies = parseCookies(req);
+    clearSettingsSession(cookies.liveflow_settings_auth);
+    clearSettingsAuthCookie(res);
+    return res.json({ success: true });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.use((req, res, next) => requireSettingsAuth(req, res, next));
+
 router.get('/settings', (req, res) => {
   try {
     migrateLegacySettings();
@@ -175,7 +230,13 @@ router.post('/settings', (req, res) => {
       }
 
       if (SECRET_KEYS.has(key)) {
-        if (value && value !== '__SET__') {
+        if (key === 'SETTINGS_ACCESS_PASSWORD') {
+          if (value === '__CLEAR__') {
+            scalarUpdates[key] = '';
+          } else if (value && value !== '__SET__') {
+            scalarUpdates[key] = normalizeStoredPassword(value);
+          }
+        } else if (value && value !== '__SET__') {
           scalarUpdates[key] = value;
         }
       } else {
@@ -185,6 +246,14 @@ router.post('/settings', (req, res) => {
 
     if (Object.keys(scalarUpdates).length) {
       settingsStore.setMany(scalarUpdates);
+      if (scalarUpdates.SETTINGS_ACCESS_PASSWORD !== undefined) {
+        clearAllSettingsSessions();
+        if (scalarUpdates.SETTINGS_ACCESS_PASSWORD) {
+          attachSettingsAuthCookie(res, createSettingsSession());
+        } else {
+          clearSettingsAuthCookie(res);
+        }
+      }
     }
 
     if (updates.MODEL_SOURCES_JSON !== undefined) {
@@ -236,12 +305,24 @@ router.post('/settings/import', (req, res) => {
     const scalarUpdates = {};
     for (const key of Object.keys(BASE_DEFAULTS)) {
       if (settings[key] !== undefined) {
-        scalarUpdates[key] = settings[key];
+        scalarUpdates[key] = key === 'SETTINGS_ACCESS_PASSWORD'
+          ? (settings[key] === '__CLEAR__'
+            ? ''
+            : (settings[key] ? normalizeStoredPassword(settings[key]) : settings[key]))
+          : settings[key];
       }
     }
 
     if (Object.keys(scalarUpdates).length > 0) {
       settingsStore.setMany(scalarUpdates);
+      if (scalarUpdates.SETTINGS_ACCESS_PASSWORD !== undefined) {
+        clearAllSettingsSessions();
+        if (scalarUpdates.SETTINGS_ACCESS_PASSWORD) {
+          attachSettingsAuthCookie(res, createSettingsSession());
+        } else {
+          clearSettingsAuthCookie(res);
+        }
+      }
     }
 
     saveModelSources(parseModelSourcesInput(modelSources));

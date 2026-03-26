@@ -64,7 +64,8 @@ const transcode = (inputPath, outputDir, taskId = null) => {
       })
       .on('progress', (progress) => {
         if (progress.percent) {
-          logger.debug(`转码进度: ${progress.percent.toFixed(1)}%`, taskId);
+          const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0));
+          logger.progress('转码', percent, taskId, `转码进度 ${percent.toFixed(1)}%`);
         }
       })
       .on('end', () => {

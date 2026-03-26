@@ -281,6 +281,13 @@ body {
   margin-bottom: 15px;
 }
 
+.task-progress-text {
+  margin-top: -6px;
+  margin-bottom: 15px;
+  color: #666;
+  font-size: 0.86em;
+}
+
 .progress-bar {
   height: 8px;
   background: #e5e7eb;
@@ -427,6 +434,11 @@ body {
   50% { opacity: 0.5; }
 }
 
+@keyframes indeterminate {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
 .step-name {
   flex: 1;
 }
@@ -532,6 +544,186 @@ body {
   word-break: break-all;
   max-height: 500px;
   overflow-y: auto;
+}
+
+/* 模态框底部 */
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 20px;
+  border-top: 1px solid #e5e7eb;
+}
+
+/* 步骤选择模态框 */
+.step-modal-hint {
+  color: #374151;
+  font-size: 0.95em;
+  margin-bottom: 10px;
+}
+
+.step-required-list {
+  background: #f3f4f6;
+  border-radius: 8px;
+  padding: 12px 16px;
+  color: #6b7280;
+  font-size: 0.9em;
+}
+
+.step-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.step-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  transition: background 0.15s;
+}
+
+.step-option:hover {
+  background: #f9fafb;
+}
+
+.step-option input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.step-option input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* 任务卡片日志区域 */
+.task-logs-wrapper {
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height 0.3s ease;
+  margin-top: 0;
+}
+
+.task-logs-wrapper.expanded {
+  max-height: 220px;
+  margin-top: 12px;
+}
+
+.task-logs {
+  background: #1f2937;
+  border-radius: 6px;
+  padding: 10px 14px;
+  max-height: 200px;
+  overflow-y: auto;
+  font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
+  font-size: 0.82em;
+  line-height: 1.5;
+}
+
+.log-line {
+  padding: 1px 0;
+  word-break: break-all;
+}
+
+.log-info {
+  color: #93c5fd;
+}
+
+.log-success {
+  color: #6ee7b7;
+}
+
+.log-warn {
+  color: #fcd34d;
+}
+
+.log-error {
+  color: #fca5a5;
+}
+
+.log-step {
+  color: #c4b5fd;
+  font-weight: 600;
+}
+
+.log-stream-label {
+  color: #60a5fa;
+  font-style: italic;
+  margin: 4px 0;
+}
+
+.log-stream-content {
+  color: #d1d5db;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid #374151;
+  margin: 2px 0;
+}
+
+/* 通知 toast */
+#notification-container {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.notification {
+  padding: 12px 20px;
+  border-radius: 8px;
+  font-size: 0.95em;
+  font-weight: 500;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  opacity: 0;
+  transform: translateX(40px);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+  pointer-events: auto;
+  max-width: 360px;
+}
+
+.notification-show {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.notification-hide {
+  opacity: 0;
+  transform: translateX(40px);
+}
+
+.notification-success {
+  background: #d1fae5;
+  color: #065f46;
+  border-left: 4px solid #10b981;
+}
+
+.notification-error {
+  background: #fee2e2;
+  color: #991b1b;
+  border-left: 4px solid #ef4444;
+}
+
+.notification-info {
+  background: #dbeafe;
+  color: #1e40af;
+  border-left: 4px solid #2563eb;
+}
+
+.notification-warn {
+  background: #fef3c7;
+  color: #92400e;
+  border-left: 4px solid #f59e0b;
 }
 
 /* 响应式 */

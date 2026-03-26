@@ -16,6 +16,28 @@ const tasksList = document.getElementById('tasks-list');
 const taskModal = document.getElementById('task-modal');
 const filesModal = document.getElementById('files-modal');
 const contentModal = document.getElementById('content-modal');
+const stepModal = document.getElementById('step-modal');
+
+// SSE connections per task
+const taskSseConnections = new Map();
+// In-memory log store: taskId -> array of log entry objects
+const taskLogs = new Map();
+// In-memory live task state from SSE
+const taskLiveState = new Map();
+// Active uploads: placeholderId -> { name, size, progress }
+const activeUploads = new Map();
+const MAX_TASK_LOGS = 200;
+
+// Pending task for step modal
+let pendingTaskId = null;
+
+const OPTIONAL_STEPS = [
+  { key: 'article', name: '生成公众号文章' },
+  { key: 'image_article', name: '生成生图文章' },
+  { key: 'cover', name: '生成配图 (需要生图文章)' },
+  { key: 'timeline', name: '生成时间轴' },
+  { key: 'clips', name: '短视频打点' }
+];
 
 document.addEventListener('DOMContentLoaded', () => {
   initTabs();
@@ -84,12 +106,24 @@ function initModals() {
   document.getElementById('close-content-modal').addEventListener('click', () => {
     contentModal.classList.remove('active');
   });
+  document.getElementById('close-step-modal').addEventListener('click', () => {
+    pendingTaskId = null;
+    stepModal.classList.remove('active');
+  });
+  document.getElementById('step-modal-cancel').addEventListener('click', () => {
+    pendingTaskId = null;
+    stepModal.classList.remove('active');
+  });
+  document.getElementById('step-modal-confirm').addEventListener('click', confirmStepModal);
 
-  [taskModal, filesModal, contentModal].forEach((modal) => {
+  [taskModal, filesModal, contentModal, stepModal].forEach((modal) => {
     modal.addEventListener('click', (event) => {
       if (event.target === modal) {
         if (modal === taskModal) {
           currentTaskDetailId = null;
+        }
+        if (modal === stepModal) {
+          pendingTaskId = null;
         }
         modal.classList.remove('active');
       }
@@ -111,62 +145,150 @@ async function requestJson(url, options = {}) {
   return payload;
 }
 
+function uploadWithProgress(formData, placeholderId) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}/upload`);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        const progress = Math.round((event.loaded / event.total) * 100);
+        const upload = activeUploads.get(placeholderId);
+        if (upload) {
+          upload.progress = progress;
+          const fill = document.querySelector(`[data-upload-id="${placeholderId}"] .progress-fill`);
+          if (fill) fill.style.width = `${progress}%`;
+          const label = document.querySelector(`[data-upload-id="${placeholderId}"] .upload-progress-label`);
+          if (label) label.textContent = `${progress}%`;
+        }
+      }
+    };
+
+    xhr.onload = () => {
+      let data;
+      try { data = JSON.parse(xhr.responseText); } catch (e) { return reject(new Error('\u54cd\u5e94\u89e3\u6790\u5931\u8d25')); }
+      if (xhr.status >= 200 && xhr.status < 300 && data.success !== false) {
+        resolve(data);
+      } else {
+        reject(new Error(data.error || `HTTP ${xhr.status}`));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error('\u7f51\u7edc\u9519\u8bef'));
+    xhr.send(formData);
+  });
+}
+
 async function uploadFile(file) {
   const formData = new FormData();
   formData.append('video', file);
 
+  // 立即在任务列表显示上传占位
+  const placeholderId = `uploading_${Date.now()}`;
+  activeUploads.set(placeholderId, { name: file.name, size: file.size, progress: 0 });
+  renderTasks();
+  document.querySelector('.tasks-section')?.scrollIntoView({ behavior: 'smooth' });
+
   try {
-    showLoading('\u6b63\u5728\u4e0a\u4f20...');
-    const data = await requestJson(`${API_BASE}/upload`, {
-      method: 'POST',
-      body: formData
-    });
-    showSuccess('\u4e0a\u4f20\u6210\u529f');
+    const data = await uploadWithProgress(formData, placeholderId);
+    activeUploads.delete(placeholderId);
+    showNotification('\u4e0a\u4f20\u6210\u529f\uff0c\u8bf7\u9009\u62e9\u8981\u6267\u884c\u7684\u6b65\u9aa4', 'success');
     await loadTasks();
-    await startWorkflow(data.taskId);
+    setTimeout(() => showStepModal(data.taskId), 500);
   } catch (err) {
-    showError(`\u4e0a\u4f20\u5931\u8d25: ${err.message}`);
-  } finally {
-    hideLoading();
+    activeUploads.delete(placeholderId);
+    renderTasks();
+    showNotification(`\u4e0a\u4f20\u5931\u8d25: ${err.message}`, 'error');
   }
 }
 
 async function downloadFromUrl() {
   const url = urlInput.value.trim();
   if (!url) {
-    showError('\u8bf7\u8f93\u5165 URL');
+    showNotification('Please enter a URL', 'error');
     return;
   }
 
+  urlInput.value = '';
+  urlBtn.disabled = true;
+
   try {
-    showLoading('\u6b63\u5728\u4e0b\u8f7d...');
     const data = await requestJson(`${API_BASE}/url`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url })
     });
-    showSuccess('\u4e0b\u8f7d\u6210\u529f');
-    urlInput.value = '';
+    urlBtn.disabled = false;
+    showNotification('Download started', 'success');
     await loadTasks();
-    await startWorkflow(data.taskId);
+    connectTaskSse(data.taskId);
+    document.querySelector('.tasks-section')?.scrollIntoView({ behavior: 'smooth' });
   } catch (err) {
-    showError(`\u4e0b\u8f7d\u5931\u8d25: ${err.message}`);
-  } finally {
-    hideLoading();
+    urlBtn.disabled = false;
+    showNotification(`Download failed: ${err.message}`, 'error');
+  }
+}
+
+function showStepModal(taskId) {
+  pendingTaskId = taskId;
+  const body = document.getElementById('step-modal-body');
+  body.innerHTML = `
+    <p class="step-modal-hint">\u4ee5\u4e0b\u57fa\u7840\u6b65\u9aa4\u5c06\u81ea\u52a8\u6267\u884c\uff08\u4e0d\u53ef\u8df3\u8fc7\uff09\uff1a</p>
+    <div class="step-required-list">
+      \u8f6c\u7801 \u2192 \u4e0a\u4f20COS \u2192 ASR\u8bc6\u522b \u2192 \u62c6\u5206\u5b57\u5e55 \u2192 \u5408\u5e76\u5b57\u5e55 \u2192 \u5206\u6bb5\u603b\u7ed3 \u2192 \u5408\u5e76\u603b\u7ed3
+    </div>
+    <p class="step-modal-hint" style="margin-top:16px">\u8bf7\u9009\u62e9\u8981\u751f\u6210\u7684AI\u8f93\u51fa\u5185\u5bb9\uff1a</p>
+    <div class="step-options">
+      ${OPTIONAL_STEPS.map((step) => `
+        <label class="step-option">
+          <input type="checkbox" class="step-checkbox" data-key="${step.key}" checked>
+          <span>${step.name}</span>
+        </label>
+      `).join('')}
+    </div>
+  `;
+
+  // Handle cover dependency on image_article
+  const imageArticleCheckbox = body.querySelector('[data-key="image_article"]');
+  const coverCheckbox = body.querySelector('[data-key="cover"]');
+  imageArticleCheckbox.addEventListener('change', () => {
+    if (!imageArticleCheckbox.checked) {
+      coverCheckbox.checked = false;
+      coverCheckbox.disabled = true;
+    } else {
+      coverCheckbox.disabled = false;
+    }
+  });
+
+  stepModal.classList.add('active');
+}
+
+async function confirmStepModal() {
+  if (!pendingTaskId) return;
+
+  const checkboxes = document.querySelectorAll('#step-modal-body .step-checkbox');
+  const checkedKeys = new Set([...checkboxes].filter((cb) => cb.checked).map((cb) => cb.dataset.key));
+  const skipSteps = OPTIONAL_STEPS.map((s) => s.key).filter((k) => !checkedKeys.has(k));
+
+  stepModal.classList.remove('active');
+  const taskId = pendingTaskId;
+  pendingTaskId = null;
+
+  try {
+    await requestJson(`${API_BASE}/tasks/${taskId}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skipSteps })
+    });
+    showNotification('\u5de5\u4f5c\u6d41\u5df2\u542f\u52a8', 'success');
+    await loadTasks();
+  } catch (err) {
+    showNotification(`\u542f\u52a8\u5931\u8d25: ${err.message}`, 'error');
   }
 }
 
 async function startWorkflow(taskId) {
-  try {
-    await requestJson(`${API_BASE}/tasks/${taskId}/start`, { method: 'POST' });
-    showSuccess('\u5de5\u4f5c\u6d41\u5df2\u542f\u52a8');
-    await loadTasks();
-    if (currentTaskDetailId === taskId) {
-      await showTaskDetail(taskId);
-    }
-  } catch (err) {
-    showError(`\u542f\u52a8\u5931\u8d25: ${err.message}`);
-  }
+  showStepModal(taskId);
 }
 
 async function executeTask(taskId, payload, successMessage) {
@@ -176,25 +298,25 @@ async function executeTask(taskId, payload, successMessage) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    showSuccess(successMessage || '\u6267\u884c\u8bf7\u6c42\u5df2\u63d0\u4ea4');
+    showNotification(successMessage || '\u6267\u884c\u8bf7\u6c42\u5df2\u63d0\u4ea4', 'success');
     await loadTasks();
     currentTaskDetailId = taskId;
     await showTaskDetail(taskId);
   } catch (err) {
-    showError(err.message);
+    showNotification(err.message, 'error');
   }
 }
 
 async function retryTask(taskId) {
   try {
     await requestJson(`${API_BASE}/tasks/${taskId}/retry`, { method: 'POST' });
-    showSuccess('\u4efb\u52a1\u5df2\u91cd\u65b0\u542f\u52a8');
+    showNotification('\u4efb\u52a1\u5df2\u91cd\u65b0\u542f\u52a8', 'success');
     await loadTasks();
     if (currentTaskDetailId === taskId) {
       await showTaskDetail(taskId);
     }
   } catch (err) {
-    showError(`\u91cd\u8bd5\u5931\u8d25: ${err.message}`);
+    showNotification(`\u91cd\u8bd5\u5931\u8d25: ${err.message}`, 'error');
   }
 }
 
@@ -203,13 +325,13 @@ async function cancelTask(taskId) {
 
   try {
     await requestJson(`${API_BASE}/tasks/${taskId}/cancel`, { method: 'POST' });
-    showSuccess('\u4efb\u52a1\u5df2\u53d6\u6d88');
+    showNotification('\u4efb\u52a1\u5df2\u53d6\u6d88', 'success');
     await loadTasks();
     if (currentTaskDetailId === taskId) {
       await showTaskDetail(taskId);
     }
   } catch (err) {
-    showError(`\u53d6\u6d88\u5931\u8d25: ${err.message}`);
+    showNotification(`\u53d6\u6d88\u5931\u8d25: ${err.message}`, 'error');
   }
 }
 
@@ -218,14 +340,16 @@ async function deleteTask(taskId) {
 
   try {
     await requestJson(`${API_BASE}/tasks/${taskId}`, { method: 'DELETE' });
-    showSuccess('\u4efb\u52a1\u5df2\u5220\u9664');
+    showNotification('\u4efb\u52a1\u5df2\u5220\u9664', 'success');
+    disconnectTaskSse(taskId);
+    taskLogs.delete(taskId);
     if (currentTaskDetailId === taskId) {
       currentTaskDetailId = null;
       taskModal.classList.remove('active');
     }
     await loadTasks();
   } catch (err) {
-    showError(`\u5220\u9664\u5931\u8d25: ${err.message}`);
+    showNotification(`\u5220\u9664\u5931\u8d25: ${err.message}`, 'error');
   }
 }
 
@@ -239,14 +363,79 @@ async function loadTasks() {
   }
 }
 
+function getTaskLiveState(taskId) {
+  if (!taskLiveState.has(taskId)) taskLiveState.set(taskId, {});
+  return taskLiveState.get(taskId);
+}
+
+function updateTaskFromEvent(taskId, patch = {}) {
+  const task = tasks.find((item) => item.id === taskId);
+  if (!task) return;
+  Object.assign(task, patch);
+}
+
+function getTaskProgressValue(task) {
+  const live = taskLiveState.get(task.id) || {};
+  if (task.status === 'processing' && typeof live.stepProgress === 'number') {
+    return Math.max(0, Math.min(100, live.stepProgress));
+  }
+  return Number(task.progress) || 0;
+}
+
+function getTaskProgressLabel(task) {
+  const live = taskLiveState.get(task.id) || {};
+  if (task.status === 'processing' && live.progressDetail) {
+    return live.progressDetail;
+  }
+  return `${Number(task.progress) || 0}%`;
+}
 function renderTasks() {
-  if (tasks.length === 0) {
+  const uploadHtml = [...activeUploads.entries()].map(([id, upload]) => {
+    if (upload.isDownload) {
+      return `
+    <div class="task-card" data-upload-id="${id}">
+      <div class="task-header">
+        <span class="task-name">${escapeHtml(upload.name)}</span>
+        <span class="task-status processing">\u4e0b\u8f7d\u4e2d</span>
+      </div>
+      <div class="task-info">
+        <span>\u6b63\u5728\u4e0b\u8f7d\uff0c\u8bf7\u7a0d\u5019...</span>
+      </div>
+      <div class="task-progress">
+        <div class="progress-bar">
+          <div class="progress-fill" style="width: 100%; animation: indeterminate 1.5s infinite linear; background: repeating-linear-gradient(90deg,#3b82f6 0,#93c5fd 50%,#3b82f6 100%); background-size: 200%"></div>
+        </div>
+      </div>
+    </div>`;
+    }
+    return `
+    <div class="task-card" data-upload-id="${id}">
+      <div class="task-header">
+        <span class="task-name">${escapeHtml(upload.name)}</span>
+        <span class="task-status processing">\u4e0a\u4f20\u4e2d</span>
+      </div>
+      <div class="task-info">
+        <span>\u6587\u4ef6\u5927\u5c0f: ${formatSize(upload.size)}</span>
+        <span class="upload-progress-label">${upload.progress}%</span>
+      </div>
+      <div class="task-progress">
+        <div class="progress-bar">
+          <div class="progress-fill" style="width: ${upload.progress}%"></div>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  if (tasks.length === 0 && activeUploads.size === 0) {
     tasksList.innerHTML = '<p class="empty-message">\u6682\u65e0\u4efb\u52a1</p>';
+    // Disconnect all SSE connections
+    taskSseConnections.forEach((_, id) => disconnectTaskSse(id));
     return;
   }
 
-  tasksList.innerHTML = tasks.map((task) => {
+  tasksList.innerHTML = uploadHtml + tasks.map((task) => {
     const taskFolder = getTaskFolder(task);
+    const isRunning = task.status === 'processing';
     return `
       <div class="task-card" data-id="${task.id}">
         <div class="task-header">
@@ -260,21 +449,209 @@ function renderTasks() {
         </div>
         <div class="task-progress">
           <div class="progress-bar">
-            <div class="progress-fill" style="width: ${Number(task.progress) || 0}%"></div>
+            <div class="progress-fill" style="width: ${getTaskProgressValue(task)}%"></div>
           </div>
         </div>
+        <div class="task-progress-text">${escapeHtml(getTaskProgressLabel(task))}</div>
         <div class="task-actions">
           <button class="btn secondary" onclick="showTaskDetail('${task.id}')">\u8be6\u60c5</button>
           ${taskFolder ? `<button class="btn secondary" onclick="showFiles('${task.id}')">\u6587\u4ef6</button>` : ''}
-          ${task.status === 'pending' ? `<button class="btn success" onclick="startWorkflow('${task.id}')">\u542f\u52a8</button>` : ''}
+          ${task.status === 'pending' ? `<button class="btn success" onclick="showStepModal('${task.id}')">\u914d\u7f6e\u5e76\u542f\u52a8</button>` : ''}
           ${task.status === 'partial' ? `<button class="btn success" onclick="startWorkflow('${task.id}')">\u7ee7\u7eed</button>` : ''}
           ${task.status === 'failed' ? `<button class="btn primary" onclick="retryTask('${task.id}')">\u91cd\u8bd5</button>` : ''}
-          ${task.status === 'processing' ? `<button class="btn danger" onclick="cancelTask('${task.id}')">\u53d6\u6d88</button>` : ''}
+          ${isRunning ? `<button class="btn danger" onclick="cancelTask('${task.id}')">\u53d6\u6d88</button>` : ''}
           <button class="btn danger" onclick="deleteTask('${task.id}')">\u5220\u9664</button>
+        </div>
+        <div class="task-logs-wrapper${isRunning ? ' expanded' : ''}" id="task-logs-wrapper-${task.id}">
+          <div class="task-logs" id="task-logs-${task.id}"></div>
         </div>
       </div>
     `;
   }).join('');
+
+  // Restore logs for each task and manage SSE connections
+  tasks.forEach((task) => {
+    renderTaskLogs(task.id);
+    if (task.status === 'processing') {
+      connectTaskSse(task.id);
+    } else {
+      disconnectTaskSse(task.id);
+      const live = taskLiveState.get(task.id);
+      if (live) {
+        delete live.stepProgress;
+        delete live.progressDetail;
+      }
+    }
+  });
+}
+
+// ─── SSE Management ───────────────────────────────────────────────────────────
+
+function connectTaskSse(taskId) {
+  if (taskSseConnections.has(taskId)) return;
+
+  const evtSource = new EventSource(`${API_BASE}/tasks/${taskId}/logs`);
+  taskSseConnections.set(taskId, evtSource);
+
+  evtSource.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      appendTaskLog(taskId, data);
+    } catch (err) {
+      // ignore parse errors
+    }
+  };
+
+  evtSource.onerror = () => {
+    disconnectTaskSse(taskId);
+  };
+}
+
+function disconnectTaskSse(taskId) {
+  const conn = taskSseConnections.get(taskId);
+  if (conn) {
+    conn.close();
+    taskSseConnections.delete(taskId);
+  }
+}
+
+// ─── Log Management ───────────────────────────────────────────────────────────
+
+function getOrCreateLogs(taskId) {
+  if (!taskLogs.has(taskId)) taskLogs.set(taskId, []);
+  return taskLogs.get(taskId);
+}
+
+function trimTaskLogs(logs) {
+  if (logs.length > MAX_TASK_LOGS) {
+    logs.splice(0, logs.length - MAX_TASK_LOGS);
+  }
+}
+
+function updateTaskCard(taskId) {
+  const task = tasks.find((item) => item.id === taskId);
+  if (!task) return;
+
+  const card = document.querySelector(`.task-card[data-id="${taskId}"]`);
+  if (!card) {
+    renderTasks();
+    return;
+  }
+
+  const progressFill = card.querySelector('.progress-fill');
+  if (progressFill) {
+    progressFill.style.width = `${getTaskProgressValue(task)}%`;
+  }
+
+  const progressText = card.querySelector('.task-progress-text');
+  if (progressText) {
+    progressText.textContent = getTaskProgressLabel(task);
+  }
+
+  const status = card.querySelector('.task-status');
+  if (status) {
+    status.className = `task-status ${task.status}`;
+    status.textContent = getStatusText(task.status);
+  }
+
+  const infoSpans = card.querySelectorAll('.task-info span');
+  if (infoSpans.length > 1 && task.current_step) {
+    const currentStepNode = Array.from(infoSpans).find((node) => node.textContent.includes('当前步骤'));
+    if (currentStepNode) {
+      currentStepNode.textContent = `当前步骤: ${task.current_step}`;
+    }
+  }
+}
+
+function appendTaskLog(taskId, event) {
+  const logs = getOrCreateLogs(taskId);
+
+  if (event.type === 'progress') {
+    const live = getTaskLiveState(taskId);
+    live.stepProgress = Number(event.progress) || 0;
+    live.progressDetail = event.detail || `${event.stepName || 'Processing'} ${Math.round(Number(event.progress) || 0)}%`;
+
+    updateTaskFromEvent(taskId, {
+      status: 'processing',
+      current_step: event.stepName || 'Processing'
+    });
+
+    updateTaskCard(taskId);
+    return;
+  }
+
+  if (event.type === 'download_complete') {
+    const live = getTaskLiveState(taskId);
+    live.stepProgress = 100;
+    live.progressDetail = 'Download complete';
+    showNotification('Download complete. Choose steps to continue.', 'success');
+    loadTasks().then(() => setTimeout(() => showStepModal(taskId), 300));
+    return;
+  }
+
+  if (event.type === 'download_failed') {
+    showNotification(`Download failed: ${event.error || 'Unknown error'}`, 'error');
+    loadTasks();
+    return;
+  }
+
+  if (event.type === 'stream_chunk') {
+    const last = logs[logs.length - 1];
+    if (last && last.type === 'stream_content') {
+      last.content += event.chunk;
+    } else {
+      logs.push({ type: 'stream_content', content: event.chunk || '' });
+    }
+  } else if (event.type === 'stream_start') {
+    logs.push({ type: 'stream_start', label: event.label || '' });
+    logs.push({ type: 'stream_content', content: '' });
+  } else if (event.type === 'stream_end') {
+    logs.push({ type: 'stream_end' });
+  } else if (event.type === 'log') {
+    logs.push({ type: 'log', level: event.level, message: event.message });
+  } else if (event.type === 'step') {
+    logs.push({ type: 'step', status: event.status, stepName: event.stepName });
+    const live = getTaskLiveState(taskId);
+    if (event.status === 'start') {
+      live.stepProgress = 0;
+      live.progressDetail = `${event.stepName} 0%`;
+      updateTaskFromEvent(taskId, { status: 'processing', current_step: event.stepName });
+    }
+    if (event.status === 'complete') {
+      delete live.stepProgress;
+      delete live.progressDetail;
+    }
+  }
+
+  trimTaskLogs(logs);
+  renderTaskLogs(taskId);
+}
+
+function renderTaskLogs(taskId) {
+  const logContainer = document.getElementById(`task-logs-${taskId}`);
+  if (!logContainer) return;
+
+  const logs = taskLogs.get(taskId) || [];
+  if (logs.length === 0) return;
+
+  let html = '';
+  for (const entry of logs) {
+    if (entry.type === 'log') {
+      html += `<div class="log-line log-${escapeHtml(entry.level)}">${escapeHtml(entry.message)}</div>`;
+    } else if (entry.type === 'step') {
+      const icon = entry.status === 'start' ? '\u25b6' : entry.status === 'complete' ? '\u2713' : '\u2717';
+      html += `<div class="log-line log-step">${icon} ${escapeHtml(entry.stepName)}</div>`;
+    } else if (entry.type === 'stream_start') {
+      html += `<div class="log-line log-stream-label">\u2500\u2500 AI \u751f\u6210: ${escapeHtml(entry.label)} \u2500\u2500</div>`;
+    } else if (entry.type === 'stream_content') {
+      html += `<div class="log-stream-content">${escapeHtml(entry.content)}</div>`;
+    } else if (entry.type === 'stream_end') {
+      html += `<div class="log-line log-stream-label">\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500</div>`;
+    }
+  }
+
+  logContainer.innerHTML = html;
+  logContainer.scrollTop = logContainer.scrollHeight;
 }
 
 function getTaskFolder(task) {
@@ -297,6 +674,7 @@ async function showTaskDetail(taskId) {
 
     const { task, steps } = data;
     const modalBody = document.getElementById('modal-body');
+
     modalBody.innerHTML = `
       <div class="task-detail">
         <p><strong>\u89c6\u9891\u540d\u79f0:</strong> ${escapeHtml(task.videoName)}</p>
@@ -317,7 +695,7 @@ async function showTaskDetail(taskId) {
     document.getElementById('modal-title').textContent = '\u4efb\u52a1\u8be6\u60c5';
     taskModal.classList.add('active');
   } catch (err) {
-    showError(`\u83b7\u53d6\u8be6\u60c5\u5931\u8d25: ${err.message}`);
+    showNotification(`\u83b7\u53d6\u8be6\u60c5\u5931\u8d25: ${err.message}`, 'error');
   }
 }
 
@@ -388,7 +766,7 @@ async function showFiles(taskId) {
   const folder = task ? getTaskFolder(task) : '';
 
   if (!folder) {
-    showError('\u672a\u627e\u5230\u5bf9\u5e94\u7684\u5de5\u4f5c\u76ee\u5f55');
+    showNotification('\u672a\u627e\u5230\u5bf9\u5e94\u7684\u5de5\u4f5c\u76ee\u5f55', 'error');
     return;
   }
 
@@ -398,7 +776,7 @@ async function showFiles(taskId) {
     filesBody.innerHTML = renderFileBrowser(data.path, data.items);
     filesModal.classList.add('active');
   } catch (err) {
-    showError(`\u83b7\u53d6\u6587\u4ef6\u5217\u8868\u5931\u8d25: ${err.message}`);
+    showNotification(`\u83b7\u53d6\u6587\u4ef6\u5217\u8868\u5931\u8d25: ${err.message}`, 'error');
   }
 }
 
@@ -441,7 +819,7 @@ async function showFileContentByPath(encodedPath) {
       window.open(data.downloadUrl, '_blank');
     }
   } catch (err) {
-    showError(`\u83b7\u53d6\u6587\u4ef6\u5185\u5bb9\u5931\u8d25: ${err.message}`);
+    showNotification(`\u83b7\u53d6\u6587\u4ef6\u5185\u5bb9\u5931\u8d25: ${err.message}`, 'error');
   }
 }
 
@@ -539,10 +917,39 @@ function hideLoading() {
   console.log('Loading hidden');
 }
 
+let notificationTimer = null;
+
+function showNotification(message, type = 'info') {
+  const container = document.getElementById('notification-container');
+  if (!container) {
+    // Fallback
+    if (type === 'error') alert(message);
+    return;
+  }
+
+  const el = document.createElement('div');
+  el.className = `notification notification-${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+
+  // Trigger animation
+  requestAnimationFrame(() => {
+    el.classList.add('notification-show');
+  });
+
+  setTimeout(() => {
+    el.classList.remove('notification-show');
+    el.classList.add('notification-hide');
+    setTimeout(() => {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 400);
+  }, 3000);
+}
+
 function showSuccess(message) {
-  alert(message);
+  showNotification(message, 'success');
 }
 
 function showError(message) {
-  alert(message);
+  showNotification(message, 'error');
 }

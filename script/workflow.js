@@ -124,6 +124,7 @@ class Workflow {
     this.startFromStep = options.startFromStep || null;
     this.endAtStep = options.endAtStep || null;
     this.forceSteps = Array.from(new Set(Array.isArray(options.forceSteps) ? options.forceSteps : []));
+    this.skipSteps = new Set(Array.isArray(options.skipSteps) ? options.skipSteps : []);
     this.runtimeStepMeta = {};
     this.uploadedOutputs = {};
     this.lastExecutedStep = null;
@@ -318,6 +319,7 @@ class Workflow {
     const taskKeys = Array.from(new Set(
       WORKFLOW_STEPS
         .slice(startIndex, endIndex + 1)
+        .filter((step) => !this.skipSteps.has(step.key))
         .map((step) => step.taskKey)
         .filter(Boolean)
     ));
@@ -807,7 +809,22 @@ class Workflow {
 
     try {
       for (let index = startIndex; index <= endIndex; index += 1) {
-        await this.executeStep(WORKFLOW_STEPS[index]);
+        const currentStep = WORKFLOW_STEPS[index];
+        if (this.skipSteps.has(currentStep.key)) {
+          const row = stepOps.getByTaskKey(this.taskId, currentStep.key);
+          if (row) {
+            stepOps.complete(row.id, null);
+            taskOps.update(this.taskId, {
+              current_step: currentStep.name,
+              progress: calculateProgress(this.taskId)
+            });
+          }
+          logger.info(`跳过步骤: ${currentStep.name}`, this.taskId);
+          this.lastExecutedStep = currentStep.key;
+          this.syncState({ status: 'processing', runMode: this.mode, lastExecutedStep: currentStep.key });
+          continue;
+        }
+        await this.executeStep(currentStep);
       }
 
       const finalStatus = endIndex < WORKFLOW_STEPS.length - 1 || this.mode === 'step_only'

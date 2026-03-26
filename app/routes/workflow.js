@@ -11,6 +11,7 @@ const {
   runWorkflow
 } = require('../../script/workflow');
 const logger = require('../../utils/logger');
+const logBus = require('../../utils/logBus');
 
 const router = express.Router();
 
@@ -119,9 +120,11 @@ router.post('/tasks/:id/start', async (req, res) => {
 
     const mode = task.status === 'partial' ? 'resume' : 'full';
     const startFromStep = task.status === 'partial' ? findResumeStepKey(task.id) : undefined;
+    const skipSteps = Array.isArray(req.body?.skipSteps) ? req.body.skipSteps : [];
     await launchWorkflow(task, {
       mode,
-      startFromStep
+      startFromStep,
+      skipSteps
     });
 
     res.json({
@@ -152,6 +155,7 @@ router.post('/tasks/:id/execute', async (req, res) => {
     const startFromStep = req.body?.startFromStep;
     const endAtStep = req.body?.endAtStep ?? null;
     const forceSteps = Array.isArray(req.body?.forceSteps) ? req.body.forceSteps : [];
+    const skipSteps = Array.isArray(req.body?.skipSteps) ? req.body.skipSteps : [];
 
     if (!['full', 'resume', 'step_only'].includes(mode)) {
       return res.status(400).json({ error: '\u4e0d\u652f\u6301\u7684 mode' });
@@ -165,7 +169,8 @@ router.post('/tasks/:id/execute', async (req, res) => {
       mode,
       startFromStep,
       endAtStep,
-      forceSteps
+      forceSteps,
+      skipSteps
     });
 
     res.json({
@@ -265,6 +270,35 @@ router.post('/tasks/:id/retry', async (req, res) => {
   } catch (err) {
     logger.error(`\u91cd\u8bd5\u4efb\u52a1\u5931\u8d25: ${err.message}`);
     res.status(400).json({ error: err.message });
+  }
+});
+
+router.get('/tasks/:id/logs', async (req, res) => {
+  try {
+    await ensureDbInit();
+    const task = taskOps.get(req.params.id);
+    if (!task) {
+      return res.status(404).json({ error: '\u4efb\u52a1\u4e0d\u5b58\u5728' });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.flushHeaders();
+
+    const send = (data) => {
+      res.write(`data: ${JSON.stringify(data)}\n\n`);
+    };
+
+    const unsubscribe = logBus.subscribe(req.params.id, send);
+
+    req.on('close', () => {
+      unsubscribe();
+    });
+  } catch (err) {
+    logger.error(`SSE\u8fde\u63a5\u5931\u8d25: ${err.message}`);
+    res.status(500).end();
   }
 });
 
