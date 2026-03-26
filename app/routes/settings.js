@@ -191,7 +191,7 @@ router.post('/settings/auth/logout', (req, res) => {
   }
 });
 
-router.use((req, res, next) => requireSettingsAuth(req, res, next));
+router.use('/settings', (req, res, next) => requireSettingsAuth(req, res, next));
 
 router.get('/settings', (req, res) => {
   try {

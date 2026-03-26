@@ -9,6 +9,18 @@ const { listCosFiles, getSignedCosUrl } = require('../../script/02_upload_cos');
 const router = express.Router();
 const COS_ROOT_PREFIX = 'liveworkflow/upload';
 
+router.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+
+  return next();
+});
+
 router.get('/cos-files', async (req, res) => {
   try {
     const files = await listCosFiles(`${COS_ROOT_PREFIX}/`);

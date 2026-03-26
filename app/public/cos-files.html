@@ -275,7 +275,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
           <a href="/" style="color:#2563eb;font-size:0.9em;text-decoration:none;padding:6px 14px;border:1px solid #2563eb;border-radius:6px;">返回主页</a>
-          <a href="/settings.html" style="color:#6b7280;font-size:1.4em;text-decoration:none;padding:8px;" title="系统设置">&#9881;</a>
+          <span id="api-base-indicator" style="color:#9ca3af;font-size:0.78em;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
         </div>
       </div>
     </header>
@@ -320,7 +320,11 @@
   <div id="notification-container"></div>
 
   <script>
-    const API_BASE = '/api';
+    const API_BASE = (() => {
+      const params = new URLSearchParams(window.location.search);
+      const apiBase = params.get('apiBase') || window.LIVEFLOW_API_BASE || '/api';
+      return apiBase.replace(/\/+$/, '');
+    })();
     let selectedFolder = null;
     let selectedFile = null;
     let currentFileExt = null;
@@ -359,10 +363,19 @@
       }, 3000);
     }
 
+    document.addEventListener('DOMContentLoaded', () => {
+      const indicator = document.getElementById('api-base-indicator');
+      if (indicator) indicator.textContent = `API: ${API_BASE}`;
+    });
+
     async function fetchJson(url) {
-      const res = await fetch(url);
+      const res = await fetch(url, {
+        method: 'GET',
+        mode: 'cors',
+        credentials: 'omit'
+      });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '请求失败');
+      if (!res.ok) throw new Error(data.error || 'Request failed');
       return data;
     }
 

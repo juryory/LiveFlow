@@ -43,7 +43,7 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: {
-    fileSize: 2 * 1024 * 1024 * 1024
+    fileSize: 30 * 1024 * 1024 * 1024
   },
   fileFilter: (req, file, cb) => {
     const allowedExts = ['.mp4', '.mov', '.avi', '.mkv', '.flv', '.wmv', '.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg'];
