@@ -147,7 +147,10 @@ function ensureSourceShape(source) {
     protocol: source.protocol || 'openai-compatible',
     baseUrl: source.baseUrl || defaultBaseUrl(source.protocol || 'openai-compatible'),
     apiKey: source.apiKey || '',
-    advanced: source.advanced || {},
+    advanced: {
+      ...(source.advanced || {}),
+      proxyUrl: source.advanced?.proxyUrl || ''
+    },
     models: Array.isArray(source.models) ? source.models.map((model) => ({
       id: model.id || '',
       label: model.label || model.id || '',
@@ -189,6 +192,16 @@ function sourceHasCredential(source) {
   );
 }
 
+function testMatchesCapability(model, capability) {
+  if (!model?.lastTest?.success) return false;
+  const testedCapability = String(model.lastTest.capability || '').trim().toLowerCase();
+  if (!testedCapability) return capability === 'text';
+  if (testedCapability === 'text,image') {
+    return capability === 'text' || capability === 'image';
+  }
+  return testedCapability === capability;
+}
+
 function getAvailableModelsForTask(taskKey) {
   const task = TASK_DEFINITIONS.find((item) => item.key === taskKey);
   if (!task) return [];
@@ -197,7 +210,7 @@ function getAvailableModelsForTask(taskKey) {
   for (const source of state.modelSources) {
     for (const model of source.models) {
       if (!normalizeCapabilities(model.capabilities).includes(task.capability)) continue;
-      if (!model.lastTest?.success) continue;
+      if (!testMatchesCapability(model, task.capability)) continue;
       result.push({
         sourceId: source.id,
         modelId: model.id,
@@ -394,6 +407,15 @@ function renderModelSources() {
           </div>
         </div>
 
+        <div class="form-row">
+          <div class="form-group">
+            <label>Proxy URL</label>
+            <input type="text" value="${escapeHtml(source.advanced?.proxyUrl || '')}" onchange="updateSourceAdvancedField('${escapeHtml(source.id)}','proxyUrl', this.value)" placeholder="http://127.0.0.1:7890">
+            <div class="hint">Only this source will use the proxy. Leave blank for direct access.</div>
+          </div>
+          <div></div>
+        </div>
+
         ${source.advanced?.legacyCredentialKey && source.apiKey !== '__SET__' ? `<div class="legacy-note">该模型源当前仍在复用旧版凭证字段：${escapeHtml(source.advanced.legacyCredentialKey)}</div>` : ''}
         ${source.protocol !== 'openai-compatible' ? `<div class="legacy-note">当前使用 ${escapeHtml(source.protocol)} 协议适配。</div>` : ''}
         <div class="test-result ${source.lastConnectionTest ? (source.lastConnectionTest.success ? 'success' : 'error') : ''}" style="${source.lastConnectionTest ? 'display:block;' : 'display:none;'}" id="source-test-${escapeHtml(source.id)}">${source.lastConnectionTest ? escapeHtml(source.lastConnectionTest.message || '') : ''}</div>
@@ -446,6 +468,15 @@ function updateSourceApiKey(sourceId, value) {
   const source = getSourceById(sourceId);
   if (!source) return;
   source.apiKey = value;
+}
+
+function updateSourceAdvancedField(sourceId, field, value) {
+  const source = getSourceById(sourceId);
+  if (!source) return;
+  source.advanced = {
+    ...(source.advanced || {}),
+    [field]: value
+  };
 }
 
 function mergeModels(existingModels, incomingModels) {
@@ -623,30 +654,55 @@ async function runModelTest(sourceId, modelId) {
   const model = source ? getModelById(source, modelId) : null;
   if (!source || !model) return;
   if (!source.baseUrl) {
-    setResult(`source-test-${sourceId}`, 'error', '请先填写 API 链接');
+    setResult(`source-test-${sourceId}`, 'error', '?????? API ???');
     return;
   }
   if (!sourceHasCredential(source)) {
-    setResult(`source-test-${sourceId}`, 'error', '请先填写 API Key');
+    setResult(`source-test-${sourceId}`, 'error', '?????? API Key');
     return;
   }
 
-  const capability = normalizeCapabilities(model.capabilities)[0] || 'text';
-  setResult(`source-test-${sourceId}`, 'info', `正在测试模型 ${modelId}...`);
+  const capabilities = normalizeCapabilities(model.capabilities);
+  setResult(`source-test-${sourceId}`, 'info', `????????? ${modelId}...`);
 
   try {
-    const data = await requestJson('/api/settings/test-model', {
+    const runSingleTest = (capability) => requestJson('/api/settings/test-model', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ source, modelId: model.id, capability })
     });
-    model.lastTest = { success: true, testedAt: data.testedAt, message: data.message };
+
+    let testResult;
+    if (capabilities.includes('text') && capabilities.includes('image')) {
+      const textResult = await runSingleTest('text');
+      const imageResult = await runSingleTest('image');
+      testResult = {
+        testedAt: imageResult.testedAt || textResult.testedAt,
+        message: `${textResult.message} / ${imageResult.message}`,
+        capability: 'text,image'
+      };
+    } else {
+      const capability = capabilities[0] || 'text';
+      const data = await runSingleTest(capability);
+      testResult = {
+        testedAt: data.testedAt,
+        message: data.message,
+        capability: data.capability || capability
+      };
+    }
+
+    model.lastTest = { success: true, ...testResult };
     renderModelSources();
-    setResult(`source-test-${sourceId}`, 'success', `${model.label || model.id} 测试成功`);
+    setResult(`source-test-${sourceId}`, 'success', `${model.label || model.id} ${testResult.capability} ??????`);
   } catch (err) {
-    model.lastTest = { success: false, testedAt: new Date().toISOString(), message: err.message };
+    model.lastTest = {
+      success: false,
+      testedAt: new Date().toISOString(),
+      message: err.message,
+      capability: capabilities.join(',') || 'text'
+    };
     renderModelSources();
-    setResult(`source-test-${sourceId}`, 'error', `${model.label || model.id} 测试失败：${err.message}`);
+    setResult(`source-test-${sourceId}`, 'error', `${model.label || model.id} ????????{err.message}`);
   }
 }
 

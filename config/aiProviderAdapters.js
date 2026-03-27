@@ -40,6 +40,10 @@ function normalizeCapabilities(capabilities) {
   return normalized.length ? normalized : ['text'];
 }
 
+function normalizeGeminiModelId(modelId) {
+  return String(modelId || '').trim().replace(/^models\//i, '');
+}
+
 function detectReasoningSupport(modelLike) {
   const id = String(
     modelLike?.id
@@ -102,6 +106,11 @@ function normalizeSource(source, existingSource = null) {
   const incomingModels = Array.isArray(source?.models) ? source.models : (existingSource?.models || []);
   const normalizedModels = incomingModels
     .map((item) => normalizeModel(item, existingModels.get(item?.id)))
+    .map((item) => (
+      protocol === PROTOCOLS.GEMINI
+        ? { ...item, id: normalizeGeminiModelId(item.id), label: item.label || normalizeGeminiModelId(item.id) }
+        : item
+    ))
     .filter((item, index, list) => item.id && list.findIndex((entry) => entry.id === item.id) === index);
 
   let apiKey = source?.apiKey;
@@ -160,6 +169,36 @@ function getAnthropicHeaders(source) {
     'x-api-key': getResolvedApiKey(source),
     'anthropic-version': source.advanced?.anthropicVersion || DEFAULT_ANTHROPIC_VERSION,
     'Content-Type': 'application/json'
+  };
+}
+
+function getAxiosProxyConfig(source) {
+  const proxyUrl = String(source?.advanced?.proxyUrl || '').trim();
+  if (!proxyUrl) return {};
+
+  let parsed;
+  try {
+    parsed = new URL(proxyUrl);
+  } catch (err) {
+    throw new Error(`无效的代理地址: ${proxyUrl}`);
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`当前仅支持 HTTP/HTTPS 代理: ${proxyUrl}`);
+  }
+
+  return {
+    proxy: {
+      protocol: parsed.protocol.replace(':', ''),
+      host: parsed.hostname,
+      port: Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80)),
+      auth: parsed.username
+        ? {
+            username: decodeURIComponent(parsed.username),
+            password: decodeURIComponent(parsed.password || '')
+          }
+        : undefined
+    }
   };
 }
 
@@ -224,7 +263,8 @@ function normalizeDiscoveredModel(model) {
 async function discoverOpenAIModels(source) {
   const response = await axios.get(`${normalizeBaseUrl(source.baseUrl, PROTOCOLS.OPENAI)}/models`, {
     headers: getOpenAIHeaders(source),
-    timeout: 30000
+    timeout: 30000,
+    ...getAxiosProxyConfig(source)
   });
 
   const items = Array.isArray(response.data?.data) ? response.data.data : [];
@@ -239,7 +279,8 @@ async function discoverOpenAIModels(source) {
 async function discoverAnthropicModels(source) {
   const response = await axios.get(`${normalizeBaseUrl(source.baseUrl, PROTOCOLS.ANTHROPIC)}/models`, {
     headers: getAnthropicHeaders(source),
-    timeout: 30000
+    timeout: 30000,
+    ...getAxiosProxyConfig(source)
   });
 
   const items = Array.isArray(response.data?.data) ? response.data.data : [];
@@ -253,7 +294,8 @@ async function discoverAnthropicModels(source) {
 
 async function discoverGeminiModels(source) {
   const response = await axios.get(buildGeminiUrl(source, '/models', { pageSize: 100 }), {
-    timeout: 30000
+    timeout: 30000,
+    ...getAxiosProxyConfig(source)
   });
 
   const items = Array.isArray(response.data?.models) ? response.data.models : [];
@@ -291,16 +333,19 @@ async function testConnection(rawSource) {
   if (source.protocol === PROTOCOLS.ANTHROPIC) {
     await axios.get(`${normalizeBaseUrl(source.baseUrl, PROTOCOLS.ANTHROPIC)}/models`, {
       headers: getAnthropicHeaders(source),
-      timeout: 30000
+      timeout: 30000,
+      ...getAxiosProxyConfig(source)
     });
   } else if (source.protocol === PROTOCOLS.GEMINI) {
     await axios.get(buildGeminiUrl(source, '/models', { pageSize: 1 }), {
-      timeout: 30000
+      timeout: 30000,
+      ...getAxiosProxyConfig(source)
     });
   } else {
     await axios.get(`${normalizeBaseUrl(source.baseUrl, PROTOCOLS.OPENAI)}/models`, {
       headers: getOpenAIHeaders(source),
-      timeout: 30000
+      timeout: 30000,
+      ...getAxiosProxyConfig(source)
     });
   }
 
@@ -435,7 +480,8 @@ async function invokeOpenAITextStream(source, modelId, finalPrompt, content, opt
     }, {
       headers: getOpenAIHeaders(source),
       timeout: getTextTimeoutMs(),
-      responseType: 'stream'
+      responseType: 'stream',
+      ...getAxiosProxyConfig(source)
     });
 
     await readSseStream(response.data, (payload) => {
@@ -469,7 +515,8 @@ async function invokeAnthropicTextStream(source, modelId, finalPrompt, content, 
     }, {
       headers: getAnthropicHeaders(source),
       timeout: getTextTimeoutMs(),
-      responseType: 'stream'
+      responseType: 'stream',
+      ...getAxiosProxyConfig(source)
     });
 
     await readSseStream(response.data, (payload) => {
@@ -495,6 +542,7 @@ async function invokeAnthropicTextStream(source, modelId, finalPrompt, content, 
 async function invokeText(rawSource, modelId, prompt, content, options = {}) {
   const source = normalizeSource(rawSource);
   const finalPrompt = applyReasoningPrompt(prompt, options.reasoningMode || 'normal');
+  const resolvedModelId = source.protocol === PROTOCOLS.GEMINI ? normalizeGeminiModelId(modelId) : modelId;
 
   if (source.protocol === PROTOCOLS.ANTHROPIC) {
     if (options.streamToConsole) {
@@ -508,7 +556,8 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
       max_tokens: config.ai.maxTokens
     }, {
       headers: getAnthropicHeaders(source),
-      timeout: getTextTimeoutMs()
+      timeout: getTextTimeoutMs(),
+      ...getAxiosProxyConfig(source)
     });
 
     return parseAnthropicTextResponse(response.data);
@@ -519,7 +568,7 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
       logger.warn('Gemini 当前调用链路暂不支持流式终端输出，将回退为常规请求', options.taskId || null);
     }
 
-    const response = await axios.post(buildGeminiUrl(source, `/models/${encodeURIComponent(modelId)}:generateContent`), {
+    const response = await axios.post(buildGeminiUrl(source, `/models/${encodeURIComponent(resolvedModelId)}:generateContent`), {
       systemInstruction: {
         parts: [{ text: finalPrompt }]
       },
@@ -534,18 +583,19 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
       }
     }, {
       headers: { 'Content-Type': 'application/json' },
-      timeout: getTextTimeoutMs()
+      timeout: getTextTimeoutMs(),
+      ...getAxiosProxyConfig(source)
     });
 
     return parseGeminiTextResponse(response.data);
   }
 
   if (options.streamToConsole) {
-    return invokeOpenAITextStream(source, modelId, finalPrompt, content, options);
+    return invokeOpenAITextStream(source, resolvedModelId, finalPrompt, content, options);
   }
 
   const response = await axios.post(`${normalizeBaseUrl(source.baseUrl, PROTOCOLS.OPENAI)}/chat/completions`, {
-    model: modelId,
+    model: resolvedModelId,
     messages: [
       { role: 'system', content: finalPrompt },
       { role: 'user', content }
@@ -555,7 +605,8 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
     max_tokens: config.ai.maxTokens
   }, {
     headers: getOpenAIHeaders(source),
-    timeout: getTextTimeoutMs()
+    timeout: getTextTimeoutMs(),
+    ...getAxiosProxyConfig(source)
   });
 
   return parseOpenAITextResponse(response.data);
@@ -567,13 +618,14 @@ function toDataUri(mimeType, base64Data) {
 
 async function invokeImage(rawSource, modelId, prompt) {
   const source = normalizeSource(rawSource);
+  const resolvedModelId = source.protocol === PROTOCOLS.GEMINI ? normalizeGeminiModelId(modelId) : modelId;
 
   if (source.protocol === PROTOCOLS.ANTHROPIC) {
     throw new Error('Anthropic 协议当前不支持图片生成');
   }
 
   if (source.protocol === PROTOCOLS.GEMINI) {
-    const response = await axios.post(buildGeminiUrl(source, `/models/${encodeURIComponent(modelId)}:generateContent`), {
+    const response = await axios.post(buildGeminiUrl(source, `/models/${encodeURIComponent(resolvedModelId)}:generateContent`), {
       contents: [{
         role: 'user',
         parts: [{ text: `${prompt}\n\n请输出图片结果。` }]
@@ -583,7 +635,8 @@ async function invokeImage(rawSource, modelId, prompt) {
       }
     }, {
       headers: { 'Content-Type': 'application/json' },
-      timeout: 120000
+      timeout: 120000,
+      ...getAxiosProxyConfig(source)
     });
 
     const parts = response.data?.candidates?.[0]?.content?.parts || [];
@@ -600,13 +653,14 @@ async function invokeImage(rawSource, modelId, prompt) {
   }
 
   const response = await axios.post(`${normalizeBaseUrl(source.baseUrl, PROTOCOLS.OPENAI)}/images/generations`, {
-    model: modelId,
+    model: resolvedModelId,
     prompt,
     n: 1,
     size: '1024x1024'
   }, {
     headers: getOpenAIHeaders(source),
-    timeout: 120000
+    timeout: 120000,
+    ...getAxiosProxyConfig(source)
   });
 
   const image = response.data?.data?.[0];
@@ -623,6 +677,7 @@ async function testModel(rawSource, modelId, capability = 'text') {
     await invokeImage(rawSource, modelId, '请生成一张极简蓝色圆形图标，白色背景。');
     return {
       success: true,
+      capability,
       message: '图片模型测试成功',
       testedAt
     };
@@ -631,6 +686,7 @@ async function testModel(rawSource, modelId, capability = 'text') {
   await invokeText(rawSource, modelId, '你是一个测试助手。', '请仅回复“ok”。', { reasoningMode: 'normal' });
   return {
     success: true,
+    capability,
     message: '文本模型测试成功',
     testedAt
   };

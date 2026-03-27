@@ -1,6 +1,7 @@
 /**
- * 合并字幕
- * 将拆分后的字幕两两合并
+ * Merge subtitle artifacts for downstream steps.
+ * Keep one output file per split segment so the configured segment length
+ * remains consistent across later summary/timeline stages.
  */
 
 const fs = require('fs');
@@ -33,31 +34,26 @@ const mergeSrt = (inputDir, outputDir, taskId = null) => {
 
   const outputFiles = [];
 
-  for (let i = 0; i < segments.length; i += 2) {
-    const seg1 = segments[i];
-    const seg2 = segments[i + 1] || null;
-    const partLabel = seg2 ? `part${seg1.index}+${seg2.index}` : `part${seg1.index}`;
+  for (const segment of segments) {
+    const partLabel = `part${segment.index}`;
+    const segmentTxtPath = path.join(inputDir, segment.txt);
+    const segmentSrtPath = path.join(inputDir, segment.srt);
 
-    const textContents = [fs.readFileSync(path.join(inputDir, seg1.txt), 'utf8')];
-    const srtSubtitles = parseSrt(fs.readFileSync(path.join(inputDir, seg1.srt), 'utf8'));
-
-    if (seg2) {
-      textContents.push(fs.readFileSync(path.join(inputDir, seg2.txt), 'utf8'));
-      srtSubtitles.push(...parseSrt(fs.readFileSync(path.join(inputDir, seg2.srt), 'utf8')));
-    }
+    const textContent = fs.readFileSync(segmentTxtPath, 'utf8');
+    const srtSubtitles = parseSrt(fs.readFileSync(segmentSrtPath, 'utf8'));
 
     const mergedSrtPath = path.join(outputDir, `${baseName}-${partLabel}.srt`);
     const mergedTxtPath = path.join(outputDir, `${baseName}-${partLabel}.txt`);
 
     fs.writeFileSync(mergedSrtPath, generateSrt(srtSubtitles), 'utf8');
-    fs.writeFileSync(mergedTxtPath, textContents.join('\n\n'), 'utf8');
+    fs.writeFileSync(mergedTxtPath, textContent, 'utf8');
 
     outputFiles.push(mergedTxtPath);
-    logger.debug(`合并段落 ${partLabel}`, taskId);
+    logger.debug(`处理段落 ${partLabel}`, taskId);
   }
 
   logger.step('合并字幕', 'complete', taskId);
-  logger.success(`已合并为 ${outputFiles.length} 个文件`, taskId);
+  logger.success(`已生成 ${outputFiles.length} 个字幕文件`, taskId);
   return outputFiles;
 };
 
@@ -67,9 +63,9 @@ const mergeAllSrt = (inputDir, outputPath, taskId = null) => {
   const metadata = readMetadata(inputDir, taskId);
   const segments = metadata.segments || [];
 
-  const allContent = segments.map((seg) => {
-    return fs.readFileSync(path.join(inputDir, seg.txt), 'utf8');
-  }).join('\n\n');
+  const allContent = segments
+    .map((segment) => fs.readFileSync(path.join(inputDir, segment.txt), 'utf8'))
+    .join('\n\n');
 
   fs.writeFileSync(outputPath, allContent, 'utf8');
 
