@@ -76,7 +76,8 @@ const BASE_DEFAULTS = {
   AI_TOP_P: '0.8',
   AI_MAX_TOKENS: '4096',
   AI_RETRY_COUNT: '3',
-  AI_RETRY_DELAY: '1000'
+  AI_RETRY_DELAY: '1000',
+  AI_SUMMARY_CONCURRENCY: '10'
 };
 
 function getMaskedScalarSettings() {

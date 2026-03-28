@@ -39,17 +39,20 @@ const WORKFLOW_STEPS = [
   { key: 'split_srt', order: 3, name: '\u62c6\u5206\u5b57\u5e55' },
   { key: 'merge_srt', order: 4, name: '\u5408\u5e76\u5b57\u5e55' },
   { key: 'summary_parts', order: 5, name: '\u5206\u6bb5\u603b\u7ed3', taskKey: 'summary' },
-  { key: 'summary_merge', order: 6, name: '\u5408\u5e76\u603b\u7ed3' },
-  { key: 'article', order: 7, name: '\u751f\u6210\u516c\u4f17\u53f7\u6587\u7ae01', taskKey: 'article' },
-  { key: 'article2', order: 8, name: '\u751f\u6210\u516c\u4f17\u53f7\u6587\u7ae02', taskKey: 'article2' },
-  { key: 'image_article', order: 9, name: '\u751f\u6210\u751f\u56fe\u6587\u7ae0', taskKey: 'imageArticle' },
-  { key: 'cover', order: 10, name: '\u751f\u6210\u914d\u56fe', taskKey: 'cover' },
-  { key: 'timeline', order: 11, name: '\u751f\u6210\u65f6\u95f4\u8f74', taskKey: 'timeline' },
-  { key: 'clips', order: 12, name: '\u77ed\u89c6\u9891\u6253\u70b9', taskKey: 'clips' }
+  { key: 'full_transcript', order: 6, name: '\u751f\u6210\u5b8c\u6574\u5b57\u5e55' },
+  { key: 'summary_merge', order: 7, name: '\u5408\u5e76\u603b\u7ed3' },
+  { key: 'timeline', order: 8, name: '\u751f\u6210\u65f6\u95f4\u8f74', taskKey: 'timeline' },
+  { key: 'clips', order: 9, name: '\u77ed\u89c6\u9891\u6253\u70b9', taskKey: 'clips' },
+  { key: 'article', order: 10, name: '\u751f\u6210\u516c\u4f17\u53f7\u6587\u7ae01', taskKey: 'article' },
+  { key: 'article2', order: 11, name: '\u751f\u6210\u516c\u4f17\u53f7\u6587\u7ae02', taskKey: 'article2' },
+  { key: 'image_article', order: 12, name: '\u751f\u6210\u751f\u56fe\u6587\u7ae0', taskKey: 'imageArticle' },
+  { key: 'cover', order: 13, name: '\u751f\u6210\u914d\u56fe', taskKey: 'cover' }
 ];
 
 const STEP_KEY_MAP = new Map(WORKFLOW_STEPS.map((step) => [step.key, step]));
 const PARALLEL_STEP_GROUPS = [
+  ['merge_srt', 'summary_parts', 'full_transcript'],
+  ['summary_merge', 'timeline', 'clips'],
   ['article', 'article2', 'image_article']
 ];
 const PARALLEL_STEP_GROUP_MAP = new Map(
@@ -401,16 +404,20 @@ class Workflow {
         return [this.mergedDir];
       case 'summary_parts':
         return [this.summaryDir];
+      case 'full_transcript':
+        return [this.fullTranscriptPath];
       case 'summary_merge':
         return [this.mergedSummaryPath];
       case 'article':
         return [this.articlePath, this.articleHtmlPath];
+      case 'article2':
+        return [this.article2Path, this.article2HtmlPath];
       case 'image_article':
         return [this.imageArticlePath];
       case 'cover':
         return [this.coverPath];
       case 'timeline':
-        return [this.timelinePath, this.fullTranscriptPath];
+        return [this.timelinePath];
       case 'clips':
         return [this.clipsPath];
       default:
@@ -460,7 +467,12 @@ class Workflow {
           { label: 'metadata.json', type: 'file', value: path.join(this.splitDir, 'metadata.json') }
         ];
       case 'summary_parts':
-        return [{ label: '\u5408\u5e76\u5b57\u5e55\u76ee\u5f55', type: 'dir', value: this.mergedDir }];
+        return [{ label: '\u62c6\u5206\u5b57\u5e55\u76ee\u5f55', type: 'dir', value: this.splitDir }];
+      case 'full_transcript':
+        return [
+          { label: '\u62c6\u5206\u5b57\u5e55\u76ee\u5f55', type: 'dir', value: this.splitDir },
+          { label: 'metadata.json', type: 'file', value: path.join(this.splitDir, 'metadata.json') }
+        ];
       case 'summary_merge':
         return [{ label: '\u5206\u6bb5\u603b\u7ed3\u76ee\u5f55', type: 'dir', value: this.summaryDir }];
       case 'article':
@@ -468,13 +480,10 @@ class Workflow {
       case 'image_article':
         return [{ label: '\u5408\u5e76\u603b\u7ed3\u6587\u4ef6', type: 'file', value: this.mergedSummaryPath }];
       case 'cover':
-        return [{ label: '\u751f\u56fe\u6587\u7ae0', type: 'file', value: this.imageArticlePath }];
+        return [{ label: '\u516c\u4f17\u53f7\u6587\u7ae02', type: 'file', value: this.article2Path }];
       case 'timeline':
       case 'clips':
-        return [
-          { label: '\u62c6\u5206\u5b57\u5e55\u76ee\u5f55', type: 'dir', value: this.splitDir },
-          { label: 'metadata.json', type: 'file', value: path.join(this.splitDir, 'metadata.json') }
-        ];
+        return [{ label: '\u5b8c\u6574\u5b57\u5e55', type: 'file', value: this.fullTranscriptPath }];
       default:
         return [];
     }
@@ -494,6 +503,8 @@ class Workflow {
         return [this.mergedDir];
       case 'summary_parts':
         return [this.summaryDir];
+      case 'full_transcript':
+        return [this.fullTranscriptPath];
       case 'summary_merge':
         return [this.mergedSummaryPath];
       case 'article':
@@ -659,10 +670,16 @@ class Workflow {
         };
       case 'summary_parts':
         ensureDir(this.summaryDir);
-        await genSummary.generateSummary(this.mergedDir, this.summaryDir, this.taskId);
+        await genSummary.generateSummary(this.splitDir, this.summaryDir, this.taskId);
         return {
           outputPath: this.summaryDir,
           outputPaths: [this.summaryDir]
+        };
+      case 'full_transcript':
+        mergeSrt.mergeAllSrt(this.splitDir, this.fullTranscriptPath, this.taskId);
+        return {
+          outputPath: this.fullTranscriptPath,
+          outputPaths: [this.fullTranscriptPath]
         };
       case 'summary_merge':
         mergeSummary.mergeSummary(this.summaryDir, this.mergedSummaryPath, this.taskId);
@@ -697,10 +714,10 @@ class Workflow {
           outputPaths: [this.imageArticlePath]
         };
       case 'cover': {
-        if (!fileExists(this.imageArticlePath)) {
-          throw new Error('\u7f3a\u5c11\u751f\u56fe\u6587\u7ae0\u6587\u4ef6\uff0c\u65e0\u6cd5\u751f\u6210\u914d\u56fe');
+        if (!fileExists(this.article2Path)) {
+          throw new Error('\u7f3a\u5c11\u516c\u4f17\u53f7\u6587\u7ae02\u6587\u4ef6\uff0c\u65e0\u6cd5\u751f\u6210\u914d\u56fe');
         }
-        await genCover.generateCoverFromArticle(this.imageArticlePath, this.coverPath, this.taskId);
+        await genCover.generateCoverFromArticle(this.article2Path, this.coverPath, this.taskId);
         await this.uploadOutputToCos(this.coverPath, stepKey);
         return {
           outputPath: this.coverPath,
@@ -708,9 +725,6 @@ class Workflow {
         };
       }
       case 'timeline':
-        if (!fileExists(this.fullTranscriptPath)) {
-          mergeSrt.mergeAllSrt(this.splitDir, this.fullTranscriptPath, this.taskId);
-        }
         await genTimeline.generateTimeline(this.fullTranscriptPath, this.timelinePath, this.taskId);
         await this.uploadOutputToCos(this.timelinePath, stepKey);
         return {
@@ -718,9 +732,6 @@ class Workflow {
           outputPaths: [this.timelinePath, this.fullTranscriptPath]
         };
       case 'clips':
-        if (!fileExists(this.fullTranscriptPath)) {
-          mergeSrt.mergeAllSrt(this.splitDir, this.fullTranscriptPath, this.taskId);
-        }
         await genClips.generateClips(this.fullTranscriptPath, this.clipsPath, this.taskId);
         await this.uploadOutputToCos(this.clipsPath, stepKey);
         return {

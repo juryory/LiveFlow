@@ -35,7 +35,7 @@ const OPTIONAL_STEPS = [
   { key: 'article', name: '生成公众号文章1' },
   { key: 'article2', name: '生成公众号文章2' },
   { key: 'image_article', name: '生成生图文章' },
-  { key: 'cover', name: '生成配图 (需要生图文章)' },
+  { key: 'cover', name: '生成配图 (需要公众号文章2)' },
   { key: 'timeline', name: '生成时间轴' },
   { key: 'clips', name: '短视频打点' }
 ];
@@ -242,24 +242,12 @@ function showStepModal(taskId) {
     <div class="step-options">
       ${OPTIONAL_STEPS.map((step) => `
         <label class="step-option">
-          <input type="checkbox" class="step-checkbox" data-key="${step.key}" checked>
+          <input type="checkbox" class="step-checkbox" data-key="${step.key}" ${step.key === 'image_article' ? '' : 'checked'}>
           <span>${step.name}</span>
         </label>
       `).join('')}
     </div>
   `;
-
-  // Handle cover dependency on image_article
-  const imageArticleCheckbox = body.querySelector('[data-key="image_article"]');
-  const coverCheckbox = body.querySelector('[data-key="cover"]');
-  imageArticleCheckbox.addEventListener('change', () => {
-    if (!imageArticleCheckbox.checked) {
-      coverCheckbox.checked = false;
-      coverCheckbox.disabled = true;
-    } else {
-      coverCheckbox.disabled = false;
-    }
-  });
 
   stepModal.classList.add('active');
 }

@@ -39,13 +39,43 @@ const loadPrompt = (promptName) => {
   throw new Error(`找不到提示词模板: ${promptName}`);
 };
 
+const summarizeSingleFile = async (file, index, total, inputDir, outputDir, baseName, prompt, taskId = null) => {
+  const inputPath = path.join(inputDir, file);
+  const content = fs.readFileSync(inputPath, 'utf8');
+  const outputFile = path.join(outputDir, `${baseName}-分段总结-part${index + 1}.md`);
+
+  logger.info(`处理 ${file} (${index + 1}/${total})`, taskId);
+
+  let attempts = 0;
+  while (attempts < config.ai.retryCount) {
+    attempts += 1;
+
+    try {
+      const summary = await callAI(prompt, content, 'summary');
+      fs.writeFileSync(outputFile, summary, 'utf8');
+      logger.success(`完成 ${file}`, taskId);
+      return outputFile;
+    } catch (err) {
+      if (attempts >= config.ai.retryCount) {
+        logger.error(`处理 ${file} 失败: ${err.message}`, taskId);
+        throw err;
+      }
+
+      logger.warn(`第 ${attempts} 次重试 ${file}`, taskId);
+      await sleep(config.ai.retryDelay * attempts);
+    }
+  }
+
+  throw new Error(`处理 ${file} 失败`);
+};
+
 const generateSummary = async (inputDir, outputDir, taskId = null) => {
   logger.step('生成分段总结', 'start', taskId);
   ensureDir(outputDir);
 
   const prompt = loadPrompt('分段总结提示词');
   const files = fs.readdirSync(inputDir)
-    .filter((file) => file.endsWith('.txt'))
+    .filter((file) => /-part\d+(?:\+\d+)?\.txt$/i.test(file))
     .sort();
 
   if (files.length === 0) {
@@ -55,45 +85,36 @@ const generateSummary = async (inputDir, outputDir, taskId = null) => {
 
   logger.info(`找到 ${files.length} 个字幕文本文件需要总结`, taskId);
 
-  const outputFiles = [];
   const baseNameMatch = files[0]?.match(/^(.*?)-part\d+(?:\+\d+)?\.txt$/);
   const baseName = baseNameMatch?.[1] || '视频';
+  const concurrency = Math.max(1, Math.min(10, Number(config.ai.summaryConcurrency) || 1));
+  logger.info(`分段总结并发数: ${concurrency}`, taskId);
 
-  for (let i = 0; i < files.length; i += 1) {
-    const file = files[i];
-    const inputPath = path.join(inputDir, file);
-    const content = fs.readFileSync(inputPath, 'utf8');
+  const outputFiles = new Array(files.length);
+  let cursor = 0;
 
-    logger.info(`处理 ${file} (${i + 1}/${files.length})`, taskId);
+  const worker = async () => {
+    while (true) {
+      const currentIndex = cursor;
+      cursor += 1;
+      if (currentIndex >= files.length) return;
 
-    let attempts = 0;
-    let success = false;
-
-    while (!success && attempts < config.ai.retryCount) {
-      attempts += 1;
-
-      try {
-        const summary = await callAI(prompt, content, 'summary');
-        const outputFile = path.join(outputDir, `${baseName}-分段总结-part${i + 1}.md`);
-        fs.writeFileSync(outputFile, summary, 'utf8');
-        outputFiles.push(outputFile);
-        logger.success(`完成 ${file}`, taskId);
-        success = true;
-      } catch (err) {
-        if (attempts >= config.ai.retryCount) {
-          logger.error(`处理 ${file} 失败: ${err.message}`, taskId);
-          throw err;
-        }
-
-        logger.warn(`第 ${attempts} 次重试 ${file}`, taskId);
-        await sleep(config.ai.retryDelay * attempts);
-      }
+      outputFiles[currentIndex] = await summarizeSingleFile(
+        files[currentIndex],
+        currentIndex,
+        files.length,
+        inputDir,
+        outputDir,
+        baseName,
+        prompt,
+        taskId
+      );
     }
+  };
 
-    if (i < files.length - 1) {
-      await sleep(1000);
-    }
-  }
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, files.length) }, () => worker())
+  );
 
   logger.step('生成分段总结', 'complete', taskId);
   logger.success(`已生成 ${outputFiles.length} 个总结文件`, taskId);

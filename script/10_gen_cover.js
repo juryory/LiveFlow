@@ -33,10 +33,10 @@ const buildCoverPrompt = (article) => {
   const content = String(article || '').trim();
 
   if (!content) {
-    throw new Error('生图文章内容为空，无法生成配图');
+    throw new Error('公众号文章2内容为空，无法生成配图');
   }
 
-  return `${template}\n\n【生图文章】\n${content}`;
+  return `${template}\n\n【公众号文章2】\n${content}`;
 };
 
 const buildCoverPromptFromArticle = (articlePath) => {
@@ -70,7 +70,7 @@ const generateSingleCover = async (prompt, outputPath, taskId = null) => {
 
 const generateCoverFromArticle = async (articlePath, outputPath, taskId = null) => {
   if (!fs.existsSync(articlePath)) {
-    throw new Error(`找不到生图文章文件: ${articlePath}`);
+    throw new Error(`找不到公众号文章文件: ${articlePath}`);
   }
 
   const prompt = buildCoverPromptFromArticle(articlePath);
@@ -96,7 +96,7 @@ const generateCoverFromArticle = async (articlePath, outputPath, taskId = null) 
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.length < 2) {
-    console.log('用法: node 10_gen_cover.js <生图文章文件> <输出目录>');
+    console.log('用法: node 10_gen_cover.js <公众号文章文件> <输出目录>');
     console.log('   或: node 10_gen_cover.js --single <提示词> <输出文件>');
     process.exit(1);
   }
