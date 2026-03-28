@@ -6,6 +6,8 @@
   <title>LiveFlow - 文件浏览</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <style>
     .cos-layout {
       display: flex;
@@ -544,7 +546,7 @@
         if (currentFileContent !== null) {
           buttons.push(`<button class="btn secondary mini" onclick="downloadAs('md')">下载 .md</button>`);
           buttons.push(`<button class="btn secondary mini" onclick="downloadMdAsWord()">下载 .word</button>`);
-          buttons.push(`<button class="btn secondary mini" onclick="printToPdf()">下载 .pdf</button>`);
+          buttons.push(`<button class="btn secondary mini" onclick="downloadMdAsPdf()">下载 .pdf</button>`);
         }
       } else if (ext === 'html') {
         if (currentFileContent !== null) {
@@ -585,8 +587,63 @@
       URL.revokeObjectURL(a.href);
     }
 
-    function printToPdf() {
-      window.print();
+    async function downloadMdAsPdf() {
+      if (!currentFileContent || !currentFileName) return;
+      if (!window.html2canvas || !window.jspdf?.jsPDF) {
+        alert('PDF 导出组件未加载完成，请稍后重试');
+        return;
+      }
+
+      const source = document.querySelector('#preview-content .markdown-body');
+      if (!source) {
+        alert('当前没有可导出的 Markdown 预览内容');
+        return;
+      }
+
+      const exportWrap = document.createElement('div');
+      exportWrap.style.position = 'fixed';
+      exportWrap.style.left = '-99999px';
+      exportWrap.style.top = '0';
+      exportWrap.style.width = '800px';
+      exportWrap.style.padding = '32px';
+      exportWrap.style.background = '#ffffff';
+      exportWrap.innerHTML = `<div class="markdown-body">${source.innerHTML}</div>`;
+      document.body.appendChild(exportWrap);
+
+      try {
+        const canvas = await html2canvas(exportWrap, {
+          scale: 2,
+          backgroundColor: '#ffffff',
+          useCORS: true
+        });
+
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF('p', 'pt', 'a4');
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const pageHeight = pdf.internal.pageSize.getHeight();
+        const margin = 24;
+        const imgWidth = pageWidth - margin * 2;
+        const imgHeight = canvas.height * (imgWidth / canvas.width);
+        const imgData = canvas.toDataURL('image/png');
+
+        let remainingHeight = imgHeight;
+        let offsetY = margin;
+
+        pdf.addImage(imgData, 'PNG', margin, offsetY, imgWidth, imgHeight, undefined, 'FAST');
+        remainingHeight -= (pageHeight - margin * 2);
+
+        while (remainingHeight > 0) {
+          pdf.addPage();
+          offsetY = margin - (imgHeight - remainingHeight);
+          pdf.addImage(imgData, 'PNG', margin, offsetY, imgWidth, imgHeight, undefined, 'FAST');
+          remainingHeight -= (pageHeight - margin * 2);
+        }
+
+        const baseName = currentFileName.replace(/\.[^.]+$/, '');
+        pdf.save(`${baseName}.pdf`);
+      } finally {
+        document.body.removeChild(exportWrap);
+      }
     }
 
     // ─── Init ──────────────────────────────────────────────────────────────────

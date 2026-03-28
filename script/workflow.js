@@ -40,14 +40,21 @@ const WORKFLOW_STEPS = [
   { key: 'merge_srt', order: 4, name: '\u5408\u5e76\u5b57\u5e55' },
   { key: 'summary_parts', order: 5, name: '\u5206\u6bb5\u603b\u7ed3', taskKey: 'summary' },
   { key: 'summary_merge', order: 6, name: '\u5408\u5e76\u603b\u7ed3' },
-  { key: 'article', order: 7, name: '\u751f\u6210\u516c\u4f17\u53f7\u6587\u7ae0', taskKey: 'article' },
-  { key: 'image_article', order: 8, name: '\u751f\u6210\u751f\u56fe\u6587\u7ae0', taskKey: 'imageArticle' },
-  { key: 'cover', order: 9, name: '\u751f\u6210\u914d\u56fe', taskKey: 'cover' },
-  { key: 'timeline', order: 10, name: '\u751f\u6210\u65f6\u95f4\u8f74', taskKey: 'timeline' },
-  { key: 'clips', order: 11, name: '\u77ed\u89c6\u9891\u6253\u70b9', taskKey: 'clips' }
+  { key: 'article', order: 7, name: '\u751f\u6210\u516c\u4f17\u53f7\u6587\u7ae01', taskKey: 'article' },
+  { key: 'article2', order: 8, name: '\u751f\u6210\u516c\u4f17\u53f7\u6587\u7ae02', taskKey: 'article2' },
+  { key: 'image_article', order: 9, name: '\u751f\u6210\u751f\u56fe\u6587\u7ae0', taskKey: 'imageArticle' },
+  { key: 'cover', order: 10, name: '\u751f\u6210\u914d\u56fe', taskKey: 'cover' },
+  { key: 'timeline', order: 11, name: '\u751f\u6210\u65f6\u95f4\u8f74', taskKey: 'timeline' },
+  { key: 'clips', order: 12, name: '\u77ed\u89c6\u9891\u6253\u70b9', taskKey: 'clips' }
 ];
 
 const STEP_KEY_MAP = new Map(WORKFLOW_STEPS.map((step) => [step.key, step]));
+const PARALLEL_STEP_GROUPS = [
+  ['article', 'article2', 'image_article']
+];
+const PARALLEL_STEP_GROUP_MAP = new Map(
+  PARALLEL_STEP_GROUPS.flatMap((group) => group.map((key) => [key, group]))
+);
 
 async function ensureDbInit() {
   if (!dbInitialized) {
@@ -147,8 +154,10 @@ class Workflow {
     this.summaryDir = path.join(this.workDir, '\u5206\u6bb5\u603b\u7ed3');
     this.fullTranscriptPath = path.join(this.splitDir, '__\u5b8c\u6574\u5b57\u5e55.txt');
     this.mergedSummaryPath = path.join(this.workDir, `${this.videoName}-\u5206\u6bb5\u603b\u7ed3.md`);
-    this.articlePath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae0.md`);
-    this.articleHtmlPath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae0.html`);
+    this.articlePath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae01.md`);
+    this.articleHtmlPath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae01.html`);
+    this.article2Path = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae02.md`);
+    this.article2HtmlPath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae02.html`);
     this.imageArticlePath = path.join(this.workDir, `${this.videoName}-\u751f\u56fe\u6587\u7ae0.md`);
     this.coverPath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u914d\u56fe.jpg`);
     this.timelinePath = path.join(this.workDir, `${this.videoName}-\u65f6\u95f4\u8f74.md`);
@@ -249,6 +258,16 @@ class Workflow {
 
     if (fileExists(artifactState.articleHtmlPath)) {
       this.articleHtmlPath = artifactState.articleHtmlPath;
+    }
+
+    if (fileExists(rows.get('article2')?.output_path)) {
+      this.article2Path = rows.get('article2').output_path;
+    } else if (fileExists(artifactState.article2Path)) {
+      this.article2Path = artifactState.article2Path;
+    }
+
+    if (fileExists(artifactState.article2HtmlPath)) {
+      this.article2HtmlPath = artifactState.article2HtmlPath;
     }
 
     if (fileExists(rows.get('image_article')?.output_path)) {
@@ -445,6 +464,7 @@ class Workflow {
       case 'summary_merge':
         return [{ label: '\u5206\u6bb5\u603b\u7ed3\u76ee\u5f55', type: 'dir', value: this.summaryDir }];
       case 'article':
+      case 'article2':
       case 'image_article':
         return [{ label: '\u5408\u5e76\u603b\u7ed3\u6587\u4ef6', type: 'file', value: this.mergedSummaryPath }];
       case 'cover':
@@ -478,6 +498,8 @@ class Workflow {
         return [this.mergedSummaryPath];
       case 'article':
         return [this.articlePath, this.articleHtmlPath].filter(Boolean);
+      case 'article2':
+        return [this.article2Path, this.article2HtmlPath].filter(Boolean);
       case 'image_article':
         return [this.imageArticlePath];
       case 'cover':
@@ -524,6 +546,8 @@ class Workflow {
       mergedSummaryPath: fileExists(this.mergedSummaryPath) ? this.mergedSummaryPath : null,
       articlePath: fileExists(this.articlePath) ? this.articlePath : null,
       articleHtmlPath: fileExists(this.articleHtmlPath) ? this.articleHtmlPath : null,
+      article2Path: fileExists(this.article2Path) ? this.article2Path : null,
+      article2HtmlPath: fileExists(this.article2HtmlPath) ? this.article2HtmlPath : null,
       imageArticlePath: fileExists(this.imageArticlePath) ? this.imageArticlePath : null,
       coverPath: fileExists(this.coverPath) ? this.coverPath : null,
       timelinePath: fileExists(this.timelinePath) ? this.timelinePath : null,
@@ -596,24 +620,6 @@ class Workflow {
     }
   }
 
-  extractCoverPrompt() {
-    if (!fileExists(this.imageArticlePath)) {
-      return '';
-    }
-
-    const article = fs.readFileSync(this.imageArticlePath, 'utf8');
-    const paragraphs = article.split(/\n\n+/).filter((item) => item.trim());
-
-    for (const paragraph of paragraphs) {
-      const match = paragraph.match(/^(图片|配图)[:：]\s*(.+)$/);
-      if (match) {
-        return match[2].trim();
-      }
-    }
-
-    return article.substring(0, 500).trim();
-  }
-
   async runStepAction(stepKey) {
     switch (stepKey) {
       case 'transcode':
@@ -674,6 +680,15 @@ class Workflow {
           outputPath: this.articlePath,
           outputPaths: [this.articlePath, this.articleHtmlPath]
         };
+      case 'article2':
+        await genArticle.generateArticle2(this.mergedSummaryPath, this.article2Path, this.taskId);
+        renderHtml.renderArticleHtml(this.article2Path, this.article2HtmlPath, this.taskId);
+        await this.uploadOutputToCos(this.article2Path, stepKey);
+        await this.uploadOutputToCos(this.article2HtmlPath, stepKey);
+        return {
+          outputPath: this.article2Path,
+          outputPaths: [this.article2Path, this.article2HtmlPath]
+        };
       case 'image_article':
         await genImageArticle.generateImageArticle(this.mergedSummaryPath, this.imageArticlePath, this.taskId);
         await this.uploadOutputToCos(this.imageArticlePath, stepKey);
@@ -682,11 +697,10 @@ class Workflow {
           outputPaths: [this.imageArticlePath]
         };
       case 'cover': {
-        const prompt = this.extractCoverPrompt();
-        if (!prompt) {
-          throw new Error('\u7f3a\u5c11\u53ef\u7528\u4e8e\u751f\u6210\u914d\u56fe\u7684\u63d0\u793a\u8bcd\u5185\u5bb9');
+        if (!fileExists(this.imageArticlePath)) {
+          throw new Error('\u7f3a\u5c11\u751f\u56fe\u6587\u7ae0\u6587\u4ef6\uff0c\u65e0\u6cd5\u751f\u6210\u914d\u56fe');
         }
-        await genCover.generateSingleCover(prompt, this.coverPath, this.taskId);
+        await genCover.generateCoverFromArticle(this.imageArticlePath, this.coverPath, this.taskId);
         await this.uploadOutputToCos(this.coverPath, stepKey);
         return {
           outputPath: this.coverPath,
@@ -785,6 +799,49 @@ class Workflow {
     }
   }
 
+  completeSkippedStep(step) {
+    const row = stepOps.getByTaskKey(this.taskId, step.key);
+    if (row) {
+      stepOps.complete(row.id, null);
+      taskOps.update(this.taskId, {
+        current_step: step.name,
+        progress: calculateProgress(this.taskId)
+      });
+    }
+    logger.info(`跳过步骤: ${step.name}`, this.taskId);
+    this.lastExecutedStep = step.key;
+    this.syncState({ status: 'processing', runMode: this.mode, lastExecutedStep: step.key });
+  }
+
+  getParallelStepsFrom(stepKey, endIndex) {
+    const group = PARALLEL_STEP_GROUP_MAP.get(stepKey);
+    if (!group) return [];
+
+    return group
+      .map((key) => getStepByKey(key))
+      .filter((step) => step && step.order >= getStepIndex(stepKey) && step.order <= endIndex);
+  }
+
+  async executeParallelSteps(steps) {
+    const executable = [];
+
+    for (const step of steps) {
+      if (this.skipSteps.has(step.key)) {
+        this.completeSkippedStep(step);
+      } else {
+        executable.push(step);
+      }
+    }
+
+    if (executable.length === 0) return;
+
+    const results = await Promise.allSettled(executable.map((step) => this.executeStep(step)));
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed) {
+      throw failed.reason;
+    }
+  }
+
   async run() {
     await this.init();
 
@@ -810,20 +867,18 @@ class Workflow {
     try {
       for (let index = startIndex; index <= endIndex; index += 1) {
         const currentStep = WORKFLOW_STEPS[index];
-        if (this.skipSteps.has(currentStep.key)) {
-          const row = stepOps.getByTaskKey(this.taskId, currentStep.key);
-          if (row) {
-            stepOps.complete(row.id, null);
-            taskOps.update(this.taskId, {
-              current_step: currentStep.name,
-              progress: calculateProgress(this.taskId)
-            });
-          }
-          logger.info(`跳过步骤: ${currentStep.name}`, this.taskId);
-          this.lastExecutedStep = currentStep.key;
-          this.syncState({ status: 'processing', runMode: this.mode, lastExecutedStep: currentStep.key });
+        const parallelSteps = this.getParallelStepsFrom(currentStep.key, endIndex);
+        if (parallelSteps.length > 0 && parallelSteps[0].key === currentStep.key) {
+          await this.executeParallelSteps(parallelSteps);
+          index = parallelSteps[parallelSteps.length - 1].order;
           continue;
         }
+
+        if (this.skipSteps.has(currentStep.key)) {
+          this.completeSkippedStep(currentStep);
+          continue;
+        }
+
         await this.executeStep(currentStep);
       }
 

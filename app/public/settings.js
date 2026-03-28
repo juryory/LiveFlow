@@ -18,7 +18,8 @@ const TASK_DEFINITIONS = [
   { key: 'summary', label: '分段总结', capability: 'text' },
   { key: 'timeline', label: '时间轴', capability: 'text' },
   { key: 'clips', label: '短视频打点', capability: 'text' },
-  { key: 'article', label: '公众号文章', capability: 'text' },
+  { key: 'article', label: '公众号文章1', capability: 'text' },
+  { key: 'article2', label: '公众号文章2', capability: 'text' },
   { key: 'imageArticle', label: '生图文章', capability: 'text' },
   { key: 'cover', label: '配图生成', capability: 'image' }
 ];

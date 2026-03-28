@@ -32,7 +32,8 @@ const MAX_TASK_LOGS = 200;
 let pendingTaskId = null;
 
 const OPTIONAL_STEPS = [
-  { key: 'article', name: '生成公众号文章' },
+  { key: 'article', name: '生成公众号文章1' },
+  { key: 'article2', name: '生成公众号文章2' },
   { key: 'image_article', name: '生成生图文章' },
   { key: 'cover', name: '生成配图 (需要生图文章)' },
   { key: 'timeline', name: '生成时间轴' },
@@ -320,6 +321,23 @@ async function retryTask(taskId) {
   }
 }
 
+async function branchTask(taskId, startFromStep = '') {
+  try {
+    const payload = startFromStep ? { startFromStep } : {};
+    const data = await requestJson(`${API_BASE}/tasks/${taskId}/branch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    showNotification(`分支任务已启动${data.startFromStep ? `：从 ${data.startFromStep} 开始` : ''}`, 'success');
+    await loadTasks();
+    currentTaskDetailId = data.taskId;
+    await showTaskDetail(data.taskId);
+  } catch (err) {
+    showNotification(`创建分支任务失败: ${err.message}`, 'error');
+  }
+}
+
 async function cancelTask(taskId) {
   if (!confirm('\u786e\u5b9a\u8981\u53d6\u6d88\u8fd9\u4e2a\u4efb\u52a1\u5417\uff1f')) return;
 
@@ -459,6 +477,7 @@ function renderTasks() {
           ${task.status === 'pending' ? `<button class="btn success" onclick="showStepModal('${task.id}')">\u914d\u7f6e\u5e76\u542f\u52a8</button>` : ''}
           ${task.status === 'partial' ? `<button class="btn success" onclick="startWorkflow('${task.id}')">\u7ee7\u7eed</button>` : ''}
           ${task.status === 'failed' ? `<button class="btn primary" onclick="retryTask('${task.id}')">\u91cd\u8bd5</button>` : ''}
+          ${!isRunning && ['partial', 'failed', 'completed'].includes(task.status) ? `<button class="btn secondary" onclick="branchTask('${task.id}')">\u5206\u652f\u4efb\u52a1</button>` : ''}
           ${isRunning ? `<button class="btn danger" onclick="cancelTask('${task.id}')">\u53d6\u6d88</button>` : ''}
           <button class="btn danger" onclick="deleteTask('${task.id}')">\u5220\u9664</button>
         </div>
@@ -708,6 +727,7 @@ function renderStepItem(task, step) {
         <button class="btn secondary mini" ${step.canResumeFromHere ? '' : 'disabled'} onclick="resumeFromStep('${task.id}', '${encodedStepKey}')">\u4ece\u8fd9\u91cc\u7ee7\u7eed</button>
         <button class="btn secondary mini" ${step.canRunStepOnly ? '' : 'disabled'} onclick="runStepOnly('${task.id}', '${encodedStepKey}')">\u53ea\u6267\u884c\u8fd9\u4e00\u6b65</button>
         <button class="btn primary mini" ${step.canRunStepOnly ? '' : 'disabled'} onclick="forceRerunStep('${task.id}', '${encodedStepKey}')">\u5f3a\u5236\u91cd\u8dd1\u8fd9\u4e00\u6b65</button>
+        <button class="btn secondary mini" ${step.canResumeFromHere ? '' : 'disabled'} onclick="branchFromStep('${task.id}', '${encodedStepKey}')">\u4ece\u8fd9\u4e00\u6b65\u5206\u652f</button>
       </div>
     `;
 
@@ -759,6 +779,10 @@ async function forceRerunStep(taskId, encodedStepKey) {
     endAtStep: stepKey,
     forceSteps: [stepKey]
   }, `\u5df2\u63d0\u4ea4 ${stepKey} \u5f3a\u5236\u91cd\u8dd1`);
+}
+
+async function branchFromStep(taskId, encodedStepKey) {
+  await branchTask(taskId, decodeURIComponent(encodedStepKey));
 }
 
 async function showFiles(taskId) {

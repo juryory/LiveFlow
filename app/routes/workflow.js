@@ -3,6 +3,10 @@
  */
 
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const { v4: uuidv4 } = require('uuid');
+const config = require('../../config');
 const { initDatabase, taskOps, stepOps } = require('../database');
 const {
   ensureWorkflowState,
@@ -12,6 +16,7 @@ const {
 } = require('../../script/workflow');
 const logger = require('../../utils/logger');
 const logBus = require('../../utils/logBus');
+const { ensureDir, generateTimestampDir } = require('../../utils/helpers');
 
 const router = express.Router();
 
@@ -70,6 +75,75 @@ function serializeSteps(task, steps) {
       isInvalidated: isStepInvalidated(step)
     };
   });
+}
+
+function inferBranchStartStep(task, requestedStepKey = '') {
+  const explicit = String(requestedStepKey || '').trim();
+  if (explicit) {
+    if (!getStepByKey(explicit)) {
+      throw new Error(`无效的分支起点: ${explicit}`);
+    }
+    return explicit;
+  }
+
+  if (['failed', 'partial'].includes(task.status)) {
+    return findResumeStepKey(task.id);
+  }
+
+  const steps = stepOps.getByTask(task.id);
+  const byName = steps.find((step) => step.step_name === task.current_step);
+  if (byName?.step_key) {
+    return byName.step_key;
+  }
+
+  const lastCompleted = [...steps].reverse().find((step) => step.status === 'completed');
+  if (lastCompleted?.step_key) {
+    return lastCompleted.step_key;
+  }
+
+  return 'transcode';
+}
+
+function copyWorkDirForBranch(task) {
+  const sourceWorkDir = String(task.work_dir || '').trim();
+  if (!sourceWorkDir) {
+    throw new Error('原任务缺少工作目录，无法创建分支');
+  }
+
+  if (!fs.existsSync(sourceWorkDir) || !fs.statSync(sourceWorkDir).isDirectory()) {
+    throw new Error('原任务工作目录不存在，无法创建分支');
+  }
+
+  let targetWorkDir = '';
+  for (let i = 0; i < 5; i += 1) {
+    const suffix = i === 0 ? '' : `_${i + 1}`;
+    targetWorkDir = path.join(config.server.uploadDir, `${generateTimestampDir()}${suffix}`);
+    if (!fs.existsSync(targetWorkDir)) break;
+  }
+
+  ensureDir(path.dirname(targetWorkDir));
+  fs.cpSync(sourceWorkDir, targetWorkDir, { recursive: true, errorOnExist: true });
+
+  const copiedStatePath = path.join(targetWorkDir, 'workflow-state.json');
+  if (fs.existsSync(copiedStatePath)) {
+    fs.rmSync(copiedStatePath, { force: true });
+  }
+
+  const relativeVideoPath = path.relative(sourceWorkDir, task.video_path || '');
+  const videoInsideWorkDir = relativeVideoPath && !relativeVideoPath.startsWith('..');
+  const branchVideoPath = videoInsideWorkDir
+    ? path.join(targetWorkDir, relativeVideoPath)
+    : path.join(targetWorkDir, path.basename(task.video_path || task.video_name || 'media'));
+
+  if (!videoInsideWorkDir && task.video_path && fs.existsSync(task.video_path)) {
+    fs.copyFileSync(task.video_path, branchVideoPath);
+  }
+
+  return {
+    workDir: targetWorkDir,
+    statePath: path.join(targetWorkDir, 'workflow-state.json'),
+    videoPath: branchVideoPath
+  };
 }
 
 async function launchWorkflow(task, options) {
@@ -269,6 +343,49 @@ router.post('/tasks/:id/retry', async (req, res) => {
     });
   } catch (err) {
     logger.error(`\u91cd\u8bd5\u4efb\u52a1\u5931\u8d25: ${err.message}`);
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/tasks/:id/branch', async (req, res) => {
+  try {
+    await ensureDbInit();
+
+    const sourceTask = taskOps.get(req.params.id);
+    if (!sourceTask) {
+      return res.status(404).json({ error: '\u4efb\u52a1\u4e0d\u5b58\u5728' });
+    }
+
+    if (sourceTask.status === 'processing' || runningWorkflows.has(sourceTask.id)) {
+      return res.status(400).json({ error: '\u8bf7\u5728\u539f\u4efb\u52a1\u975e\u8fd0\u884c\u72b6\u6001\u4e0b\u518d\u521b\u5efa\u5206\u652f' });
+    }
+
+    const startFromStep = inferBranchStartStep(sourceTask, req.body?.startFromStep);
+    const copied = copyWorkDirForBranch(sourceTask);
+    const branchTaskId = uuidv4();
+
+    taskOps.create(branchTaskId, sourceTask.video_name, copied.videoPath, {
+      workDir: copied.workDir,
+      statePath: copied.statePath,
+      runMode: 'resume'
+    });
+
+    const branchTask = taskOps.get(branchTaskId);
+    await launchWorkflow(branchTask, {
+      mode: 'resume',
+      startFromStep
+    });
+
+    logger.info(`\u5df2\u4ece ${sourceTask.id} \u521b\u5efa\u5206\u652f\u4efb\u52a1 ${branchTaskId} (${startFromStep})`, branchTaskId);
+
+    res.json({
+      success: true,
+      message: '\u5206\u652f\u4efb\u52a1\u5df2\u542f\u52a8',
+      taskId: branchTaskId,
+      startFromStep
+    });
+  } catch (err) {
+    logger.error(`\u521b\u5efa\u5206\u652f\u4efb\u52a1\u5931\u8d25: ${err.message}`);
     res.status(400).json({ error: err.message });
   }
 });
