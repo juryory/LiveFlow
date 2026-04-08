@@ -7,6 +7,12 @@ const path = require('path');
 const logBus = require('./logBus');
 
 const LOG_DIR = path.join(__dirname, '..', 'logs');
+const LOG_RETENTION_DAYS = Math.max(
+  1,
+  parseInt(process.env.LOG_RETENTION_DAYS, 10) || 14
+);
+const LOG_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.log$/;
+let lastRotationDay = '';
 
 if (!fs.existsSync(LOG_DIR)) {
   fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -14,6 +20,33 @@ if (!fs.existsSync(LOG_DIR)) {
 
 function getTimestamp() {
   return new Date().toISOString().replace('T', ' ').substring(0, 19);
+}
+
+function pruneOldLogs() {
+  const today = new Date().toISOString().substring(0, 10);
+  if (today === lastRotationDay) return;
+  lastRotationDay = today;
+
+  let entries;
+  try {
+    entries = fs.readdirSync(LOG_DIR);
+  } catch (err) {
+    return;
+  }
+
+  const cutoff = Date.now() - LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  for (const entry of entries) {
+    const match = entry.match(LOG_FILE_RE);
+    if (!match) continue;
+    const fileDate = Date.parse(`${match[1]}T00:00:00Z`);
+    if (Number.isFinite(fileDate) && fileDate < cutoff) {
+      try {
+        fs.unlinkSync(path.join(LOG_DIR, entry));
+      } catch (err) {
+        // best-effort cleanup
+      }
+    }
+  }
 }
 
 function formatMessage(level, message, taskId = null) {
@@ -24,14 +57,23 @@ function formatMessage(level, message, taskId = null) {
 
 function writeToFile(message) {
   const today = new Date().toISOString().substring(0, 10);
+  pruneOldLogs();
   const logFile = path.join(LOG_DIR, `${today}.log`);
-  fs.appendFileSync(logFile, `${message}\n`, 'utf8');
+  try {
+    fs.appendFileSync(logFile, `${message}\n`, 'utf8');
+  } catch (err) {
+    // best-effort - never throw from logger
+  }
 }
 
 function writeStreamToFile(message) {
   const today = new Date().toISOString().substring(0, 10);
   const logFile = path.join(LOG_DIR, `${today}.log`);
-  fs.appendFileSync(logFile, message, 'utf8');
+  try {
+    fs.appendFileSync(logFile, message, 'utf8');
+  } catch (err) {
+    // best-effort - never throw from logger
+  }
 }
 
 const logger = {

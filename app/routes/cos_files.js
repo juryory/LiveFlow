@@ -5,21 +5,10 @@ const express = require('express');
 const config = require('../../config');
 const logger = require('../../utils/logger');
 const { listCosFiles, getSignedCosUrl } = require('../../script/02_upload_cos');
+const { sendError } = require('../../utils/httpErrors');
 
 const router = express.Router();
 const COS_ROOT_PREFIX = 'liveworkflow/upload';
-
-router.use((req, res, next) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-  if (req.method === 'OPTIONS') {
-    return res.status(204).end();
-  }
-
-  return next();
-});
 
 router.get('/cos-files', async (req, res) => {
   try {
@@ -49,14 +38,35 @@ router.get('/cos-files', async (req, res) => {
 
     res.json({ success: true, folders: result });
   } catch (err) {
-    logger.error(`获取COS文件列表失败: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    sendError(res, err, { context: '获取COS文件列表失败' });
   }
 });
 
+const SAFE_FOLDER_NAME = /^[A-Za-z0-9._-]+$/;
+const FORBIDDEN_SEGMENT_CHARS = /[\\\0\r\n]/;
+
+function buildSafeCosKey(folder, filename) {
+  if (!folder || !filename) {
+    throw Object.assign(new Error('参数不完整'), { status: 400 });
+  }
+  if (!SAFE_FOLDER_NAME.test(folder)) {
+    throw Object.assign(new Error('非法的文件夹名'), { status: 400 });
+  }
+  const segments = String(filename).split('/');
+  for (const segment of segments) {
+    if (!segment || segment === '.' || segment === '..') {
+      throw Object.assign(new Error('非法的文件名'), { status: 400 });
+    }
+    if (FORBIDDEN_SEGMENT_CHARS.test(segment)) {
+      throw Object.assign(new Error('非法的文件名'), { status: 400 });
+    }
+  }
+  return `${COS_ROOT_PREFIX}/${folder}/${segments.join('/')}`;
+}
+
 router.get('/cos-files/:folder/:filename(*)', async (req, res) => {
   try {
-    const key = `${COS_ROOT_PREFIX}/${req.params.folder}/${req.params.filename}`;
+    const key = buildSafeCosKey(req.params.folder, req.params.filename);
     const bucket = config.cos.bucket;
     const region = config.cos.region;
     const url = await getSignedCosUrl(bucket, region, key);
@@ -71,32 +81,37 @@ router.get('/cos-files/:folder/:filename(*)', async (req, res) => {
       const parsedUrl = new URL(url);
       const client = parsedUrl.protocol === 'https:' ? https : http;
 
-      const chunks = [];
+      let responded = false;
+      const respondError = (fetchErr) => {
+        if (responded) return;
+        responded = true;
+        sendError(res, fetchErr, { context: '获取COS文件内容失败' });
+      };
+
       const request = client.get(url, (response) => {
+        const chunks = [];
         response.on('data', (chunk) => chunks.push(chunk));
         response.on('end', () => {
+          if (responded) return;
+          responded = true;
           const content = Buffer.concat(chunks).toString('utf8');
           res.json({ success: true, content, name: req.params.filename, ext });
         });
-        response.on('error', (fetchErr) => {
-          logger.error(`获取COS文件内容失败: ${fetchErr.message}`);
-          res.status(500).json({ error: fetchErr.message });
-        });
+        response.on('error', respondError);
       });
-      request.on('error', (fetchErr) => {
-        logger.error(`获取COS文件内容失败: ${fetchErr.message}`);
-        res.status(500).json({ error: fetchErr.message });
-      });
+      request.on('error', respondError);
       request.setTimeout(30000, () => {
         request.destroy();
-        res.status(504).json({ error: '请求超时' });
+        if (!responded) {
+          responded = true;
+          res.status(504).json({ error: '请求超时' });
+        }
       });
     } else {
       res.json({ success: true, downloadUrl: url, name: req.params.filename, ext });
     }
   } catch (err) {
-    logger.error(`获取COS文件内容失败: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    sendError(res, err, { context: '获取COS文件内容失败' });
   }
 });
 

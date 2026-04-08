@@ -1,8 +1,11 @@
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { settingsStore } = require('../config/settingsStore');
 
 const SETTINGS_AUTH_COOKIE = 'liveflow_settings_auth';
 const HASH_PREFIX = 'sha256:';
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const sessions = new Map();
 
 function parseCookies(req) {
@@ -35,10 +38,17 @@ function isSettingsPasswordEnabled() {
   return Boolean(settingsStore.get('SETTINGS_ACCESS_PASSWORD', ''));
 }
 
+function timingSafeCompare(a, b) {
+  const bufA = Buffer.from(String(a));
+  const bufB = Buffer.from(String(b));
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function verifySettingsPassword(candidate) {
   const stored = normalizeStoredPassword(settingsStore.get('SETTINGS_ACCESS_PASSWORD', ''));
-  if (!stored) return true;
-  return stored === hashSettingsPassword(candidate || '');
+  if (!stored) return false;
+  return timingSafeCompare(stored, hashSettingsPassword(candidate || ''));
 }
 
 function createSettingsSession() {
@@ -56,11 +66,46 @@ function clearAllSettingsSessions() {
   sessions.clear();
 }
 
+function isSessionValid(token) {
+  const session = sessions.get(token);
+  if (!session) return false;
+  if (Date.now() - session.createdAt > SESSION_TTL_MS) {
+    sessions.delete(token);
+    return false;
+  }
+  return true;
+}
+
 function hasValidSettingsSession(req) {
-  if (!isSettingsPasswordEnabled()) return true;
+  if (!isSettingsPasswordEnabled()) return false;
   const cookies = parseCookies(req);
   const token = cookies[SETTINGS_AUTH_COOKIE];
-  return Boolean(token && sessions.has(token));
+  return Boolean(token && isSessionValid(token));
+}
+
+function ensureInitialPassword(dataDir) {
+  if (isSettingsPasswordEnabled()) return null;
+
+  const generated = crypto.randomBytes(12).toString('base64')
+    .replace(/[+/=]/g, '')
+    .slice(0, 16);
+  const hashed = hashSettingsPassword(generated);
+  settingsStore.set('SETTINGS_ACCESS_PASSWORD', hashed);
+
+  try {
+    if (dataDir && !fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    if (dataDir) {
+      const credPath = path.join(dataDir, 'initial-admin-password.txt');
+      fs.writeFileSync(credPath, `${generated}\n`, { mode: 0o600 });
+      try { fs.chmodSync(credPath, 0o600); } catch (err) { /* best-effort */ }
+    }
+  } catch (err) {
+    // best-effort write; password is still stored in DB
+  }
+
+  return generated;
 }
 
 function attachSettingsAuthCookie(res, token) {
@@ -106,5 +151,6 @@ module.exports = {
   attachSettingsAuthCookie,
   clearSettingsAuthCookie,
   requireSettingsAuth,
-  redirectSettingsPageIfUnauthorized
+  redirectSettingsPageIfUnauthorized,
+  ensureInitialPassword
 };

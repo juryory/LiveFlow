@@ -7,13 +7,19 @@ const fs = require('fs');
 const path = require('path');
 const config = require('../../config');
 const logger = require('../../utils/logger');
+const { sendError } = require('../../utils/httpErrors');
 
 const router = express.Router();
 
 function resolveUploadPath(relativePath = '') {
   const uploadDir = path.resolve(config.server.uploadDir);
-  const targetPath = path.resolve(uploadDir, relativePath);
-  if (!targetPath.startsWith(uploadDir)) {
+  const normalized = String(relativePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  if (normalized.split('/').some((segment) => segment === '..')) {
+    throw new Error('\u975e\u6cd5\u8def\u5f84');
+  }
+  const targetPath = path.resolve(uploadDir, normalized);
+  const relative = path.relative(uploadDir, targetPath);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
     throw new Error('\u975e\u6cd5\u8def\u5f84');
   }
   return targetPath;
@@ -104,8 +110,7 @@ router.get('/files', (req, res) => {
       folders
     });
   } catch (err) {
-    logger.error(`\u83b7\u53d6\u6587\u4ef6\u5217\u8868\u5931\u8d25: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    sendError(res, err, { context: '\u83b7\u53d6\u6587\u4ef6\u5217\u8868\u5931\u8d25' });
   }
 });
 
@@ -117,8 +122,7 @@ router.get('/files/content', (req, res) => {
     }
     return sendContentResponse(res, relativePath);
   } catch (err) {
-    logger.error(`\u83b7\u53d6\u6587\u4ef6\u5185\u5bb9\u5931\u8d25: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    sendError(res, err, { context: '\u83b7\u53d6\u6587\u4ef6\u5185\u5bb9\u5931\u8d25' });
   }
 });
 
@@ -137,8 +141,7 @@ router.get('/files/:folder', (req, res) => {
       items: serializeDirectoryItems(folder)
     });
   } catch (err) {
-    logger.error(`\u83b7\u53d6\u6587\u4ef6\u5939\u5185\u5bb9\u5931\u8d25: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    sendError(res, err, { context: '\u83b7\u53d6\u6587\u4ef6\u5939\u5185\u5bb9\u5931\u8d25' });
   }
 });
 
@@ -147,8 +150,7 @@ router.get('/files/:folder/:filename', (req, res) => {
     const relativePath = path.posix.join(req.params.folder, req.params.filename);
     return sendContentResponse(res, relativePath);
   } catch (err) {
-    logger.error(`\u83b7\u53d6\u6587\u4ef6\u5185\u5bb9\u5931\u8d25: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    sendError(res, err, { context: '\u83b7\u53d6\u6587\u4ef6\u5185\u5bb9\u5931\u8d25' });
   }
 });
 
@@ -167,8 +169,7 @@ router.delete('/files/:folder', (req, res) => {
       message: '\u6587\u4ef6\u5939\u5df2\u5220\u9664'
     });
   } catch (err) {
-    logger.error(`\u5220\u9664\u6587\u4ef6\u5939\u5931\u8d25: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    sendError(res, err, { context: '\u5220\u9664\u6587\u4ef6\u5939\u5931\u8d25' });
   }
 });
 

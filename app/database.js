@@ -26,6 +26,43 @@ const WORKFLOW_STEP_KEYS = [
   'clips'
 ];
 
+const ALLOWED_TABLES = new Set(['tasks', 'task_steps', 'settings']);
+const VALID_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const TASK_UPDATABLE_COLUMNS = new Set([
+  'video_name', 'video_path', 'work_dir', 'state_path',
+  'status', 'current_step', 'progress', 'error_message',
+  'run_mode', 'updated_at'
+]);
+
+const STEP_UPDATABLE_COLUMNS = new Set([
+  'step_key', 'step_name', 'step_order', 'status',
+  'output_path', 'error_message', 'attempt_count',
+  'started_at', 'completed_at'
+]);
+
+function pickAllowedFields(payload, allowed) {
+  const result = {};
+  for (const [key, value] of Object.entries(payload || {})) {
+    if (allowed.has(key)) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+function assertSafeTableName(tableName) {
+  if (!ALLOWED_TABLES.has(tableName)) {
+    throw new Error(`不允许的表名: ${tableName}`);
+  }
+}
+
+function assertSafeIdentifier(name) {
+  if (typeof name !== 'string' || !VALID_IDENTIFIER_RE.test(name)) {
+    throw new Error(`不安全的标识符: ${name}`);
+  }
+}
+
 let db = null;
 let SQL = null;
 
@@ -69,11 +106,18 @@ function ensureDirectory(dirPath) {
 }
 
 function hasColumn(tableName, columnName) {
+  assertSafeTableName(tableName);
   return queryRows(`PRAGMA table_info(${tableName})`).some((column) => column.name === columnName);
 }
 
 function ensureColumn(tableName, definition) {
-  const [columnName] = definition.split(/\s+/);
+  assertSafeTableName(tableName);
+  const [columnName, ...rest] = definition.split(/\s+/);
+  assertSafeIdentifier(columnName);
+  // Disallow embedded statements in the column type definition
+  if (/[;]/.test(rest.join(' '))) {
+    throw new Error(`不安全的列定义: ${definition}`);
+  }
   if (!hasColumn(tableName, columnName)) {
     db.run(`ALTER TABLE ${tableName} ADD COLUMN ${definition}`);
   }
@@ -329,12 +373,13 @@ const taskOps = {
   },
 
   update(id, updates) {
-    const payload = { ...updates, updated_at: getCurrentTimestamp() };
-    const keys = Object.keys(payload);
+    const filtered = pickAllowedFields(updates, TASK_UPDATABLE_COLUMNS);
+    filtered.updated_at = getCurrentTimestamp();
+    const keys = Object.keys(filtered);
     if (keys.length === 0) return;
 
     const fields = keys.map((key) => `${key} = ?`).join(', ');
-    const values = [...keys.map((key) => payload[key]), id];
+    const values = [...keys.map((key) => filtered[key]), id];
     db.run(`UPDATE tasks SET ${fields} WHERE id = ?`, values);
     saveDatabase();
   },
@@ -404,11 +449,12 @@ const stepOps = {
   },
 
   update(id, updates) {
-    const keys = Object.keys(updates);
+    const filtered = pickAllowedFields(updates, STEP_UPDATABLE_COLUMNS);
+    const keys = Object.keys(filtered);
     if (keys.length === 0) return;
 
     const fields = keys.map((key) => `${key} = ?`).join(', ');
-    const values = [...keys.map((key) => updates[key]), id];
+    const values = [...keys.map((key) => filtered[key]), id];
     db.run(`UPDATE task_steps SET ${fields} WHERE id = ?`, values);
     saveDatabase();
   },
