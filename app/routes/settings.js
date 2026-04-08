@@ -24,6 +24,7 @@ const {
 } = require('../../config/aiProviderAdapters');
 const { settingsStore } = require('../../config/settingsStore');
 const logger = require('../../utils/logger');
+const { sendError } = require('../../utils/httpErrors');
 const {
   normalizeStoredPassword,
   isSettingsPasswordEnabled,
@@ -69,7 +70,7 @@ const BASE_DEFAULTS = {
   MODEL_C_BASE_URL: 'https://api.hunyuan.cloud.tencent.com/v1',
   ALIYUN_API_KEY: '',
   ALIYUN_BASE_URL: 'https://dashscope.aliyuncs.com/api/v1',
-  SETTINGS_ACCESS_PASSWORD: 'Aa112233.',
+  SETTINGS_ACCESS_PASSWORD: '',
   SRT_SEGMENT_MINUTES: '20',
   SRT_OVERLAP_MINUTES: '1',
   AI_TEMPERATURE: '0.7',
@@ -208,8 +209,7 @@ router.get('/settings', (req, res) => {
       taskBindings: getTaskBindings()
     });
   } catch (err) {
-    logger.error(`获取设置失败: ${err.message}`);
-    res.status(500).json({ success: false, error: err.message });
+    sendError(res, err, { context: '获取设置失败' });
   }
 });
 
@@ -274,8 +274,7 @@ router.post('/settings', (req, res) => {
 
     res.json({ success: true, message: '设置已保存' });
   } catch (err) {
-    logger.error(`保存设置失败: ${err.message}`);
-    res.status(500).json({ success: false, error: err.message });
+    sendError(res, err, { context: '保存设置失败' });
   }
 });
 
@@ -291,8 +290,7 @@ router.get('/settings/export', (req, res) => {
       taskBindings: getTaskBindings()
     });
   } catch (err) {
-    logger.error(`导出设置失败: ${err.message}`);
-    res.status(500).json({ success: false, error: err.message });
+    sendError(res, err, { context: '导出设置失败' });
   }
 });
 
@@ -331,8 +329,7 @@ router.post('/settings/import', (req, res) => {
 
     res.json({ success: true, message: '配置已导入' });
   } catch (err) {
-    logger.error(`导入设置失败: ${err.message}`);
-    res.status(400).json({ success: false, error: err.message });
+    sendError(res, err, { context: '导入设置失败', status: 400 });
   }
 });
 

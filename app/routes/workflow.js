@@ -17,6 +17,7 @@ const {
 const logger = require('../../utils/logger');
 const logBus = require('../../utils/logBus');
 const { ensureDir, generateTimestampDir } = require('../../utils/helpers');
+const { sendError } = require('../../utils/httpErrors');
 
 const router = express.Router();
 
@@ -207,8 +208,7 @@ router.post('/tasks/:id/start', async (req, res) => {
       taskId: task.id
     });
   } catch (err) {
-    logger.error(`\u542f\u52a8\u5de5\u4f5c\u6d41\u5931\u8d25: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    sendError(res, err, { context: '\u542f\u52a8\u5de5\u4f5c\u6d41\u5931\u8d25' });
   }
 });
 
@@ -253,8 +253,7 @@ router.post('/tasks/:id/execute', async (req, res) => {
       taskId: task.id
     });
   } catch (err) {
-    logger.error(`\u6267\u884c\u4efb\u52a1\u5931\u8d25: ${err.message}`);
-    res.status(400).json({ error: err.message });
+    sendError(res, err, { context: '\u6267\u884c\u4efb\u52a1\u5931\u8d25', status: 400 });
   }
 });
 
@@ -278,8 +277,7 @@ router.get('/tasks/:id/status', async (req, res) => {
       steps: serializeSteps(task, steps)
     });
   } catch (err) {
-    logger.error(`\u67e5\u8be2\u4efb\u52a1\u72b6\u6001\u5931\u8d25: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    sendError(res, err, { context: '\u67e5\u8be2\u4efb\u52a1\u72b6\u6001\u5931\u8d25' });
   }
 });
 
@@ -307,8 +305,7 @@ router.post('/tasks/:id/cancel', async (req, res) => {
       message: '\u4efb\u52a1\u5df2\u53d6\u6d88'
     });
   } catch (err) {
-    logger.error(`\u53d6\u6d88\u4efb\u52a1\u5931\u8d25: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    sendError(res, err, { context: '\u53d6\u6d88\u4efb\u52a1\u5931\u8d25' });
   }
 });
 
@@ -342,8 +339,7 @@ router.post('/tasks/:id/retry', async (req, res) => {
       startFromStep
     });
   } catch (err) {
-    logger.error(`\u91cd\u8bd5\u4efb\u52a1\u5931\u8d25: ${err.message}`);
-    res.status(400).json({ error: err.message });
+    sendError(res, err, { context: '\u91cd\u8bd5\u4efb\u52a1\u5931\u8d25', status: 400 });
   }
 });
 
@@ -385,8 +381,7 @@ router.post('/tasks/:id/branch', async (req, res) => {
       startFromStep
     });
   } catch (err) {
-    logger.error(`\u521b\u5efa\u5206\u652f\u4efb\u52a1\u5931\u8d25: ${err.message}`);
-    res.status(400).json({ error: err.message });
+    sendError(res, err, { context: '\u521b\u5efa\u5206\u652f\u4efb\u52a1\u5931\u8d25', status: 400 });
   }
 });
 
@@ -401,7 +396,6 @@ router.get('/tasks/:id/logs', async (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
-    res.setHeader('Access-Control-Allow-Origin', '*');
     res.flushHeaders();
 
     const send = (data) => {
