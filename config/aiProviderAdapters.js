@@ -625,14 +625,21 @@ async function invokeImage(rawSource, modelId, prompt) {
   }
 
   if (source.protocol === PROTOCOLS.GEMINI) {
+    const lowerModelId = resolvedModelId.toLowerCase();
+    const isNanoBanana2 = /nano-?banana-?2|nanobanana2/.test(lowerModelId);
+    const generationConfig = {
+      responseModalities: ['TEXT', 'IMAGE']
+    };
+    if (isNanoBanana2) {
+      generationConfig.imageConfig = { resolution: '4K' };
+      generationConfig.thinkingConfig = { thinkingLevel: 'high' };
+    }
     const response = await axios.post(buildGeminiUrl(source, `/models/${encodeURIComponent(resolvedModelId)}:generateContent`), {
       contents: [{
         role: 'user',
         parts: [{ text: `${prompt}\n\n请输出图片结果。` }]
       }],
-      generationConfig: {
-        responseModalities: ['TEXT', 'IMAGE']
-      }
+      generationConfig
     }, {
       headers: { 'Content-Type': 'application/json' },
       timeout: 120000,
