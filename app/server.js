@@ -44,6 +44,11 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
+// 无扩展名的别名路由
+app.get('/cos-files', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'cos-files.html'));
+});
+
 // 仅设置页需要密码登录
 app.get('/settings.html', redirectSettingsPageIfUnauthorized, (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'settings.html'));
