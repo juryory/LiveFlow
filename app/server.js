@@ -11,19 +11,10 @@ const { initDatabase, closeDatabase, settingsOps } = require('./database');
 const { settingsStore } = require('../config/settingsStore');
 const {
   redirectSettingsPageIfUnauthorized,
-  requireSettingsAuth,
   ensureInitialPassword
 } = require('../utils/settingsAuth');
 const { validateRequiredEnv } = require('../utils/envValidator');
 const { startCleanupScheduler } = require('../utils/cleanupScheduler');
-
-// Endpoints that must remain reachable without an authenticated session.
-// Paths are relative to the /api mount point.
-const AUTH_EXEMPT_API_PATHS = new Set([
-  '/settings/auth/status',
-  '/settings/auth/login',
-  '/settings/auth/logout'
-]);
 
 // 创建Express应用
 const app = express();
@@ -53,28 +44,15 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
-// Pages that require authentication redirect to the login page when no
-// active settings session is present.
+// 仅设置页需要密码登录
 app.get('/settings.html', redirectSettingsPageIfUnauthorized, (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'settings.html'));
 });
-app.get('/', redirectSettingsPageIfUnauthorized, (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
-app.get('/index.html', redirectSettingsPageIfUnauthorized, (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
-app.get('/cos-files', redirectSettingsPageIfUnauthorized, (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'cos-files.html'));
-});
-app.get('/cos-files.html', redirectSettingsPageIfUnauthorized, (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'cos-files.html'));
-});
 
-app.use(express.static(path.join(__dirname, 'public'), { index: false }));
+app.use(express.static(path.join(__dirname, 'public')));
 
-// 静态文件访问 - 上传目录（需要登录）
-app.use('/files', redirectSettingsPageIfUnauthorized, express.static(config.server.uploadDir));
+// 静态文件访问 - 上传目录
+app.use('/files', express.static(config.server.uploadDir));
 
 // 路由
 const uploadRoutes = require('./routes/upload');
@@ -82,16 +60,6 @@ const workflowRoutes = require('./routes/workflow');
 const filesRoutes = require('./routes/files');
 const settingsRoutes = require('./routes/settings');
 const cosFilesRoutes = require('./routes/cos_files');
-
-// Global API auth gate: every /api/* endpoint requires an authenticated
-// settings session, except the login/logout/status endpoints used to obtain
-// that session.
-app.use('/api', (req, res, next) => {
-  if (AUTH_EXEMPT_API_PATHS.has(req.path)) {
-    return next();
-  }
-  return requireSettingsAuth(req, res, next);
-});
 
 app.use('/api', uploadRoutes);
 app.use('/api', workflowRoutes);
