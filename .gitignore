@@ -13,6 +13,9 @@ upload/*
 data/*.db
 data/*.sqlite
 
+# Generated credentials
+data/initial-admin-password.txt
+
 # Logs
 logs/*
 !logs/.gitkeep
