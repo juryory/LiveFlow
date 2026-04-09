@@ -242,7 +242,7 @@ function showStepModal(taskId) {
     <div class="step-options">
       ${OPTIONAL_STEPS.map((step) => `
         <label class="step-option">
-          <input type="checkbox" class="step-checkbox" data-key="${step.key}" ${step.key === 'timeline' ? '' : 'checked'}>
+          <input type="checkbox" class="step-checkbox" data-key="${step.key}" ${step.key === 'image_article' ? '' : 'checked'}>
           <span>${step.name}</span>
         </label>
       `).join('')}
