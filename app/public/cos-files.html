@@ -109,8 +109,16 @@
       border-radius: 6px;
       border: 1px solid #e5e7eb;
       margin-bottom: 6px;
-      cursor: pointer;
       transition: background 0.15s;
+    }
+
+    .cos-file-row {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      min-width: 0;
     }
 
     .cos-file-item:hover {
@@ -120,6 +128,10 @@
     .cos-file-item.active {
       background: #eff6ff;
       border-color: #93c5fd;
+    }
+
+    .cos-file-delete {
+      flex-shrink: 0;
     }
 
     .cos-file-name {
@@ -299,6 +311,7 @@
         <div class="cos-file-panel">
           <div class="panel-title">
             <span id="file-panel-title">请选择文件夹</span>
+            <div id="folder-actions" style="display:flex;gap:8px;"></div>
           </div>
           <ul class="cos-file-list" id="file-list">
             <p class="cos-preview-empty">请在左侧选择一个文件夹</p>
@@ -370,14 +383,19 @@
       if (indicator) indicator.textContent = `API: ${API_BASE}`;
     });
 
-    async function fetchJson(url) {
+    async function fetchJson(url, options = {}) {
       const res = await fetch(url, {
-        method: 'GET',
-        mode: 'cors',
-        credentials: 'omit'
+        method: options.method || 'GET',
+        credentials: 'same-origin',
+        headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+        body: options.body ? JSON.stringify(options.body) : undefined
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Request failed');
+      if (res.status === 401) {
+        window.location.href = '/settings-login.html';
+        throw new Error('未登录');
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`);
       return data;
     }
 
@@ -426,6 +444,7 @@
       // Render file list
       const files = (window._cosfolders || {})[folderName] || [];
       document.getElementById('file-panel-title').textContent = `文件夹: ${folderName} (${files.length} 个文件)`;
+      renderFolderActions(folderName);
       renderFileList(files);
 
       // Clear preview
@@ -433,6 +452,75 @@
       document.getElementById('preview-actions').innerHTML = '';
       document.getElementById('preview-content').innerHTML =
         '<p class="cos-preview-empty">选择文件后在此预览内容</p>';
+    }
+
+    function renderFolderActions(folderName) {
+      const wrap = document.getElementById('folder-actions');
+      if (!folderName) {
+        wrap.innerHTML = '';
+        return;
+      }
+      const safe = escapeHtml(folderName);
+      wrap.innerHTML = `
+        <button class="btn primary mini" onclick="downloadFolderArchive('${safe}')">📦 一键打包下载</button>
+        <button class="btn danger mini" onclick="deleteFolder('${safe}')">🗑 删除整个文件夹</button>
+      `;
+    }
+
+    function downloadFolderArchive(folderName) {
+      if (!folderName) return;
+      const url = `${API_BASE}/cos-archive/${encodeURIComponent(folderName)}`;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${folderName}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+
+    async function deleteFolder(folderName) {
+      if (!folderName) return;
+      if (!confirm(`确定删除文件夹「${folderName}」及其全部 COS 文件吗？此操作不可恢复。`)) return;
+
+      try {
+        const data = await fetchJson(
+          `${API_BASE}/cos-files/${encodeURIComponent(folderName)}`,
+          { method: 'DELETE' }
+        );
+        showNotification(data.message || '已删除', data.success ? 'success' : 'warning');
+        selectedFolder = null;
+        document.getElementById('file-panel-title').textContent = '请选择文件夹';
+        document.getElementById('folder-actions').innerHTML = '';
+        document.getElementById('file-list').innerHTML =
+          '<p class="cos-preview-empty">请在左侧选择一个文件夹</p>';
+        document.getElementById('preview-title').textContent = '文件预览';
+        document.getElementById('preview-actions').innerHTML = '';
+        document.getElementById('preview-content').innerHTML =
+          '<p class="cos-preview-empty">选择文件后在此预览内容</p>';
+        await loadFolders();
+      } catch (err) {
+        showNotification(`删除失败: ${err.message}`, 'error');
+      }
+    }
+
+    async function deleteSingleFile(folderName, fileName) {
+      if (!folderName || !fileName) return;
+      if (!confirm(`确定删除文件「${fileName}」吗？`)) return;
+
+      try {
+        await fetchJson(
+          `${API_BASE}/cos-files/${encodeURIComponent(folderName)}/${encodeURIComponent(fileName)}`,
+          { method: 'DELETE' }
+        );
+        showNotification('已删除', 'success');
+        // Refresh just this folder's listing
+        await loadFolders();
+        if (selectedFolder === folderName) {
+          selectFolder(folderName);
+        }
+      } catch (err) {
+        showNotification(`删除失败: ${err.message}`, 'error');
+      }
     }
 
     function renderFileList(files) {
@@ -444,12 +532,17 @@
       list.innerHTML = files.map((file) => {
         const ext = file.name.split('.').pop().toLowerCase();
         const icon = getFileIcon(file.name, ext);
+        const safeFolder = escapeHtml(selectedFolder || '');
+        const safeName = escapeHtml(file.name);
         return `
-          <li class="cos-file-item" data-key="${escapeHtml(file.key)}" data-name="${escapeHtml(file.name)}"
-              onclick="selectFile('${escapeHtml(file.name)}')">
-            <span>${icon}</span>
-            <span class="cos-file-name">${escapeHtml(file.name)}</span>
-            <span class="cos-file-size">${formatSize(file.size)}</span>
+          <li class="cos-file-item" data-key="${escapeHtml(file.key)}" data-name="${safeName}">
+            <div class="cos-file-row" onclick="selectFile('${safeName}')">
+              <span>${icon}</span>
+              <span class="cos-file-name">${safeName}</span>
+              <span class="cos-file-size">${formatSize(file.size)}</span>
+            </div>
+            <button class="btn danger mini cos-file-delete" title="删除该文件"
+                    onclick="event.stopPropagation(); deleteSingleFile('${safeFolder}', '${safeName}')">删除</button>
           </li>
         `;
       }).join('');

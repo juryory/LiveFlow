@@ -399,6 +399,33 @@ router.get('/tasks/:id', async (req, res) => {
   }
 });
 
+function removeTaskWorkDir(task) {
+  if (!task) return { removed: false, reason: 'no_task' };
+
+  const candidates = [task.work_dir, task.video_path && path.dirname(task.video_path)]
+    .filter(Boolean)
+    .map((p) => path.resolve(String(p)));
+
+  const uploadRoot = path.resolve(config.server.uploadDir);
+  for (const candidate of candidates) {
+    const relative = path.relative(uploadRoot, candidate);
+    if (relative.startsWith('..') || path.isAbsolute(relative) || relative === '') {
+      // Refuse to delete anything outside the upload root or the upload root itself.
+      continue;
+    }
+    if (!fs.existsSync(candidate)) {
+      continue;
+    }
+    try {
+      fs.rmSync(candidate, { recursive: true, force: true });
+      return { removed: true, path: candidate };
+    } catch (err) {
+      return { removed: false, reason: err.message, path: candidate };
+    }
+  }
+  return { removed: false, reason: 'not_found' };
+}
+
 router.delete('/tasks/:id', async (req, res) => {
   try {
     await ensureDbInit();
@@ -410,12 +437,20 @@ router.delete('/tasks/:id', async (req, res) => {
       return res.status(404).json({ error: '任务不存在' });
     }
 
+    const fileResult = removeTaskWorkDir(task);
+    if (fileResult.removed) {
+      logger.info(`已删除任务工作目录: ${fileResult.path}`, id);
+    } else if (fileResult.reason && fileResult.reason !== 'not_found') {
+      logger.warn(`删除工作目录失败: ${fileResult.reason}`, id);
+    }
+
     taskOps.delete(id);
     logger.info(`任务已删除: ${id}`);
 
     res.json({
       success: true,
-      message: '任务已删除'
+      message: '任务已删除',
+      filesRemoved: fileResult.removed
     });
   } catch (err) {
     sendError(res, err, { context: '删除任务失败' });

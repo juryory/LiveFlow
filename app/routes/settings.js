@@ -25,6 +25,7 @@ const {
 const { settingsStore } = require('../../config/settingsStore');
 const logger = require('../../utils/logger');
 const { sendError } = require('../../utils/httpErrors');
+const loginThrottle = require('../../utils/loginThrottle');
 const {
   normalizeStoredPassword,
   isSettingsPasswordEnabled,
@@ -169,16 +170,28 @@ router.post('/settings/auth/login', (req, res) => {
       return res.json({ success: true, enabled: false, authenticated: true });
     }
 
+    const gate = loginThrottle.checkAllowed(req);
+    if (!gate.allowed) {
+      res.setHeader('Retry-After', String(gate.retryAfterSeconds));
+      return res.status(429).json({
+        success: false,
+        error: `登录失败次数过多，请 ${gate.retryAfterSeconds} 秒后再试`
+      });
+    }
+
     const password = req.body?.password || '';
     if (!verifySettingsPassword(password)) {
+      const record = loginThrottle.recordFailure(req);
+      logger.warn(`设置页登录失败 (累计 ${record.failures} 次)`);
       return res.status(401).json({ success: false, error: '密码错误' });
     }
 
+    loginThrottle.recordSuccess(req);
     const token = createSettingsSession();
     attachSettingsAuthCookie(res, token);
     return res.json({ success: true, enabled: true, authenticated: true });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return sendError(res, err, { context: '登录失败' });
   }
 });
 

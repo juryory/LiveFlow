@@ -5,11 +5,14 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const archiver = require('archiver');
 const config = require('../../config');
 const logger = require('../../utils/logger');
 const { sendError } = require('../../utils/httpErrors');
 
 const router = express.Router();
+
+const SAFE_FOLDER_NAME = /^[A-Za-z0-9._-]+$/;
 
 function resolveUploadPath(relativePath = '') {
   const uploadDir = path.resolve(config.server.uploadDir);
@@ -123,6 +126,44 @@ router.get('/files/content', (req, res) => {
     return sendContentResponse(res, relativePath);
   } catch (err) {
     sendError(res, err, { context: '\u83b7\u53d6\u6587\u4ef6\u5185\u5bb9\u5931\u8d25' });
+  }
+});
+
+router.get('/files-archive/:folder', (req, res) => {
+  try {
+    const folder = req.params.folder;
+    if (!SAFE_FOLDER_NAME.test(folder)) {
+      return res.status(400).json({ success: false, error: '\u975e\u6cd5\u7684\u6587\u4ef6\u5939\u540d' });
+    }
+    const folderPath = resolveUploadPath(folder);
+    if (!fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
+      return res.status(404).json({ success: false, error: '\u6587\u4ef6\u5939\u4e0d\u5b58\u5728' });
+    }
+
+    const archiveName = `${folder}.zip`;
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${encodeURIComponent(archiveName)}"; filename*=UTF-8''${encodeURIComponent(archiveName)}`
+    );
+
+    const archive = archiver('zip', { zlib: { level: 6 } });
+    archive.on('warning', (err) => logger.warn(`zip \u8b66\u544a: ${err.message}`));
+    archive.on('error', (err) => {
+      logger.error(`zip \u6253\u5305\u5931\u8d25: ${err.message}`);
+      try { res.destroy(err); } catch (_) { /* ignore */ }
+    });
+
+    archive.pipe(res);
+    archive.directory(folderPath, false);
+    archive.finalize();
+  } catch (err) {
+    if (!res.headersSent) {
+      sendError(res, err, { context: '\u6253\u5305\u4efb\u52a1\u6587\u4ef6\u5931\u8d25' });
+    } else {
+      logger.error(`\u6253\u5305\u4efb\u52a1\u6587\u4ef6\u5931\u8d25: ${err.message}`);
+      try { res.end(); } catch (_) { /* ignore */ }
+    }
   }
 });
 

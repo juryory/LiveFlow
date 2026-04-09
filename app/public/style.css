@@ -498,6 +498,19 @@ body {
 }
 
 /* 文件列表 */
+.file-browser-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.file-browser-header p {
+  margin: 0;
+}
+
 .file-list {
   list-style: none;
 }

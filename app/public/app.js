@@ -773,6 +773,8 @@ async function branchFromStep(taskId, encodedStepKey) {
   await branchTask(taskId, decodeURIComponent(encodedStepKey));
 }
 
+let currentFilesFolder = '';
+
 async function showFiles(taskId) {
   const task = tasks.find((item) => item.id === taskId);
   const folder = task ? getTaskFolder(task) : '';
@@ -782,19 +784,29 @@ async function showFiles(taskId) {
     return;
   }
 
+  currentFilesFolder = folder;
+
   try {
     const data = await requestJson(`${API_BASE}/files/content?path=${encodeURIComponent(folder)}`);
     const filesBody = document.getElementById('files-body');
-    filesBody.innerHTML = renderFileBrowser(data.path, data.items);
+    filesBody.innerHTML = renderFileBrowser(data.path, data.items, folder);
     filesModal.classList.add('active');
   } catch (err) {
     showNotification(`\u83b7\u53d6\u6587\u4ef6\u5217\u8868\u5931\u8d25: ${err.message}`, 'error');
   }
 }
 
-function renderFileBrowser(relativePath, items) {
+function renderFileBrowser(relativePath, items, rootFolder) {
+  const folderName = rootFolder || (relativePath || '').split('/')[0] || '';
+  const downloadButton = folderName
+    ? `<button class="btn primary mini" onclick="downloadTaskArchive('${escapeHtml(folderName)}')">\ud83d\udce6 \u4e00\u952e\u6253\u5305\u4e0b\u8f7d</button>`
+    : '';
+
   return `
-    <p><strong>\u8def\u5f84:</strong> ${escapeHtml(relativePath)}</p>
+    <div class="file-browser-header">
+      <p><strong>\u8def\u5f84:</strong> ${escapeHtml(relativePath)}</p>
+      ${downloadButton}
+    </div>
     <ul class="file-list">
       ${items.map((item) => {
         const encodedPath = encodeURIComponent(item.path);
@@ -808,6 +820,18 @@ function renderFileBrowser(relativePath, items) {
       }).join('')}
     </ul>
   `;
+}
+
+function downloadTaskArchive(folder) {
+  if (!folder) return;
+  const url = `${API_BASE}/files-archive/${encodeURIComponent(folder)}`;
+  // Use a hidden anchor so the browser sends the auth cookie automatically.
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${folder}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
 }
 
 async function showFileContentByPath(encodedPath) {

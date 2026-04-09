@@ -2,9 +2,16 @@
  * COS file browser routes.
  */
 const express = require('express');
+const archiver = require('archiver');
+const https = require('https');
+const http = require('http');
 const config = require('../../config');
 const logger = require('../../utils/logger');
-const { listCosFiles, getSignedCosUrl } = require('../../script/02_upload_cos');
+const {
+  listCosFiles,
+  getSignedCosUrl,
+  deleteFromCos
+} = require('../../script/02_upload_cos');
 const { sendError } = require('../../utils/httpErrors');
 
 const router = express.Router();
@@ -112,6 +119,148 @@ router.get('/cos-files/:folder/:filename(*)', async (req, res) => {
     }
   } catch (err) {
     sendError(res, err, { context: '获取COS文件内容失败' });
+  }
+});
+
+async function listFolderObjects(folder) {
+  if (!SAFE_FOLDER_NAME.test(folder)) {
+    throw Object.assign(new Error('非法的文件夹名'), { status: 400 });
+  }
+  const prefix = `${COS_ROOT_PREFIX}/${folder}/`;
+  const objects = await listCosFiles(prefix);
+  return objects.filter((obj) => obj && obj.Key && obj.Key !== prefix);
+}
+
+function fetchAsStream(url) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const client = parsed.protocol === 'https:' ? https : http;
+    const request = client.get(url, (response) => {
+      if (response.statusCode && response.statusCode >= 400) {
+        response.resume();
+        reject(new Error(`远程响应 ${response.statusCode}`));
+        return;
+      }
+      resolve(response);
+    });
+    request.on('error', reject);
+    request.setTimeout(60000, () => {
+      request.destroy(new Error('远程下载超时'));
+    });
+  });
+}
+
+router.delete('/cos-files/:folder', async (req, res) => {
+  try {
+    if (!SAFE_FOLDER_NAME.test(req.params.folder)) {
+      return res.status(400).json({ success: false, error: '非法的文件夹名' });
+    }
+    const objects = await listFolderObjects(req.params.folder);
+    if (objects.length === 0) {
+      return res.status(404).json({ success: false, error: '文件夹不存在或已为空' });
+    }
+
+    let deleted = 0;
+    const failures = [];
+    for (const obj of objects) {
+      try {
+        await deleteFromCos(obj.Key);
+        deleted += 1;
+      } catch (err) {
+        failures.push({ key: obj.Key, error: err.message });
+        logger.error(`删除 COS 对象失败 ${obj.Key}: ${err.message}`);
+      }
+    }
+
+    logger.info(`已删除 COS 文件夹: ${req.params.folder} (${deleted}/${objects.length})`);
+    return res.json({
+      success: failures.length === 0,
+      message: failures.length === 0
+        ? `已删除 ${deleted} 个文件`
+        : `部分删除失败 (${deleted}/${objects.length})`,
+      deleted,
+      failed: failures.length,
+      failures
+    });
+  } catch (err) {
+    sendError(res, err, { context: '删除COS文件夹失败' });
+  }
+});
+
+router.delete('/cos-files/:folder/:filename(*)', async (req, res) => {
+  try {
+    const key = buildSafeCosKey(req.params.folder, req.params.filename);
+    await deleteFromCos(key);
+    logger.info(`已删除 COS 文件: ${key}`);
+    return res.json({ success: true, message: '文件已删除' });
+  } catch (err) {
+    sendError(res, err, { context: '删除COS文件失败' });
+  }
+});
+
+router.get('/cos-archive/:folder', async (req, res) => {
+  try {
+    const folder = req.params.folder;
+    if (!SAFE_FOLDER_NAME.test(folder)) {
+      return res.status(400).json({ success: false, error: '非法的文件夹名' });
+    }
+
+    const objects = await listFolderObjects(folder);
+    if (objects.length === 0) {
+      return res.status(404).json({ success: false, error: '文件夹为空' });
+    }
+
+    const archiveName = `${folder}.zip`;
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${encodeURIComponent(archiveName)}"; filename*=UTF-8''${encodeURIComponent(archiveName)}`
+    );
+
+    const archive = archiver('zip', { zlib: { level: 6 } });
+    let archiveError = null;
+    archive.on('warning', (err) => logger.warn(`zip 警告: ${err.message}`));
+    archive.on('error', (err) => {
+      archiveError = err;
+      logger.error(`zip 打包失败: ${err.message}`);
+      try { res.destroy(err); } catch (_) { /* ignore */ }
+    });
+    archive.pipe(res);
+
+    const bucket = config.cos.bucket;
+    const region = config.cos.region;
+    const prefix = `${COS_ROOT_PREFIX}/${folder}/`;
+
+    for (const obj of objects) {
+      if (archiveError) break;
+      const relativeName = obj.Key.startsWith(prefix) ? obj.Key.slice(prefix.length) : obj.Key;
+      if (!relativeName) continue;
+      try {
+        const signedUrl = await getSignedCosUrl(bucket, region, obj.Key);
+        const stream = await fetchAsStream(signedUrl);
+        archive.append(stream, { name: relativeName });
+        // Wait until this entry is fully consumed before moving to the next
+        // to avoid keeping many open sockets at once.
+        await new Promise((resolve, reject) => {
+          stream.on('end', resolve);
+          stream.on('error', reject);
+        });
+      } catch (entryErr) {
+        logger.error(`zip 添加条目失败 ${obj.Key}: ${entryErr.message}`);
+        archive.append(`下载 ${relativeName} 失败: ${entryErr.message}\n`, { name: `${relativeName}.error.txt` });
+      }
+    }
+
+    if (!archiveError) {
+      await archive.finalize();
+    }
+  } catch (err) {
+    if (!res.headersSent) {
+      sendError(res, err, { context: '打包COS文件夹失败' });
+    } else {
+      logger.error(`打包COS文件夹失败: ${err.message}`);
+      try { res.end(); } catch (_) { /* ignore */ }
+    }
   }
 });
 
