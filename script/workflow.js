@@ -29,6 +29,7 @@ const genCover = require('./10_gen_cover');
 const genTimeline = require('./11_gen_timeline');
 const genClips = require('./12_gen_clips');
 const renderHtml = require('./13_render_html');
+const genShortSubtitle = require('./15_gen_short_subtitle');
 
 let dbInitialized = false;
 
@@ -37,22 +38,24 @@ const WORKFLOW_STEPS = [
   { key: 'upload', order: 1, name: '上传COS' },
   { key: 'asr', order: 2, name: 'ASR识别' },
   { key: 'split_srt', order: 3, name: '拆分字幕' },
-  { key: 'merge_srt', order: 4, name: '两两合并字幕' },
-  { key: 'summary_parts', order: 5, name: '分段总结', taskKey: 'summary' },
-  { key: 'full_transcript', order: 6, name: '生成完整字幕' },
-  { key: 'summary_merge', order: 7, name: '合并总结' },
-  { key: 'clips_parts', order: 8, name: '分段短视频打点', taskKey: 'clips' },
-  { key: 'timeline_parts', order: 9, name: '分段时间轴', taskKey: 'timeline' },
-  { key: 'clips_merge', order: 10, name: '合并短视频打点' },
-  { key: 'timeline_merge', order: 11, name: '合并时间轴' },
-  { key: 'article', order: 12, name: '生成公众号文章1', taskKey: 'article' },
-  { key: 'article2', order: 13, name: '生成公众号文章2', taskKey: 'article2' },
-  { key: 'image_article', order: 14, name: '生成生图文章', taskKey: 'imageArticle' },
-  { key: 'cover', order: 15, name: '生成配图', taskKey: 'cover' }
+  { key: 'short_subtitle', order: 4, name: '短视频逐字稿' },
+  { key: 'merge_srt', order: 5, name: '两两合并字幕' },
+  { key: 'summary_parts', order: 6, name: '分段总结', taskKey: 'summary' },
+  { key: 'full_transcript', order: 7, name: '生成完整字幕' },
+  { key: 'summary_merge', order: 8, name: '合并总结' },
+  { key: 'clips_parts', order: 9, name: '分段短视频打点', taskKey: 'clips' },
+  { key: 'timeline_parts', order: 10, name: '分段时间轴', taskKey: 'timeline' },
+  { key: 'clips_merge', order: 11, name: '合并短视频打点' },
+  { key: 'timeline_merge', order: 12, name: '合并时间轴' },
+  { key: 'article', order: 13, name: '生成公众号文章1', taskKey: 'article' },
+  { key: 'article2', order: 14, name: '生成公众号文章2', taskKey: 'article2' },
+  { key: 'image_article', order: 15, name: '生成生图文章', taskKey: 'imageArticle' },
+  { key: 'cover', order: 16, name: '生成配图', taskKey: 'cover' }
 ];
 
 const STEP_KEY_MAP = new Map(WORKFLOW_STEPS.map((step) => [step.key, step]));
 const PARALLEL_STEP_GROUPS = [
+  ['split_srt', 'short_subtitle'],
   ['merge_srt', 'summary_parts', 'full_transcript'],
   ['summary_merge', 'clips_parts', 'timeline_parts'],
   ['clips_merge', 'timeline_merge', 'article', 'article2', 'image_article']
@@ -154,6 +157,7 @@ class Workflow {
 
     this.audioPath = path.join(this.workDir, `${this.videoName}.mp3`);
     this.srtPath = path.join(this.workDir, `${this.videoName}.srt`);
+    this.shortSubtitlePath = path.join(this.workDir, `${this.videoName}-短视频字幕.srt`);
     this.splitDir = path.join(this.workDir, '拆分字幕');
     this.mergedDir = path.join(this.splitDir, '合并字幕');
     this.summaryDir = path.join(this.workDir, '分段总结');
@@ -227,6 +231,12 @@ class Workflow {
       this.srtPath = rows.get('asr').output_path;
     } else if (fileExists(artifactState.srtPath)) {
       this.srtPath = artifactState.srtPath;
+    }
+
+    if (fileExists(rows.get('short_subtitle')?.output_path)) {
+      this.shortSubtitlePath = rows.get('short_subtitle').output_path;
+    } else if (fileExists(artifactState.shortSubtitlePath)) {
+      this.shortSubtitlePath = artifactState.shortSubtitlePath;
     }
 
     if (dirExists(rows.get('split_srt')?.output_path)) {
@@ -414,6 +424,8 @@ class Workflow {
         return [];
       case 'asr':
         return [this.srtPath];
+      case 'short_subtitle':
+        return [this.shortSubtitlePath];
       case 'split_srt':
         return [this.splitDir];
       case 'merge_srt':
@@ -479,6 +491,8 @@ class Workflow {
         return [{ label: '音频文件', type: 'file', value: this.audioPath }];
       case 'asr':
         return [{ label: 'COS 音频地址', type: 'value', value: this.cosUrl }];
+      case 'short_subtitle':
+        return [{ label: '字幕文件', type: 'file', value: this.srtPath }];
       case 'split_srt':
         return [{ label: '字幕文件', type: 'file', value: this.srtPath }];
       case 'merge_srt':
@@ -524,6 +538,8 @@ class Workflow {
         return this.cosUrl ? [this.cosUrl] : [];
       case 'asr':
         return [this.srtPath];
+      case 'short_subtitle':
+        return [this.shortSubtitlePath];
       case 'split_srt':
         return [this.splitDir];
       case 'merge_srt':
@@ -581,6 +597,7 @@ class Workflow {
       audioPath: fileExists(this.audioPath) ? this.audioPath : null,
       cosUrl: this.cosUrl || null,
       srtPath: fileExists(this.srtPath) ? this.srtPath : null,
+      shortSubtitlePath: fileExists(this.shortSubtitlePath) ? this.shortSubtitlePath : null,
       splitDir: dirExists(this.splitDir) ? this.splitDir : null,
       mergedDir: dirExists(this.mergedDir) ? this.mergedDir : null,
       summaryDir: dirExists(this.summaryDir) ? this.summaryDir : null,
@@ -685,6 +702,13 @@ class Workflow {
         return {
           outputPath: this.srtPath,
           outputPaths: [this.srtPath]
+        };
+      case 'short_subtitle':
+        genShortSubtitle.generateShortSubtitle(this.srtPath, this.shortSubtitlePath, this.taskId);
+        await this.uploadOutputToCos(this.shortSubtitlePath, stepKey);
+        return {
+          outputPath: this.shortSubtitlePath,
+          outputPaths: [this.shortSubtitlePath]
         };
       case 'split_srt':
         ensureDir(this.splitDir);

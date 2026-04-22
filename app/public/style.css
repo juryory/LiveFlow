@@ -615,6 +615,50 @@ body {
   opacity: 0.5;
 }
 
+/* 工作流类型选择器 */
+.workflow-type-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.workflow-type-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 16px 18px;
+  background: #ffffff;
+  border: 1.5px solid #e5e7eb;
+  border-radius: 10px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+}
+
+.workflow-type-card:hover {
+  border-color: #2563eb;
+  background: #f8faff;
+}
+
+.workflow-type-card:active {
+  transform: scale(0.99);
+}
+
+.workflow-type-title {
+  font-size: 1.05em;
+  font-weight: 600;
+  color: #111827;
+  margin-bottom: 6px;
+}
+
+.workflow-type-desc {
+  font-size: 0.88em;
+  color: #6b7280;
+  line-height: 1.5;
+}
+
 /* 任务卡片日志区域 */
 .task-logs-wrapper {
   max-height: 0;

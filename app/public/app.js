@@ -37,7 +37,15 @@ const OPTIONAL_STEPS = [
   { key: 'image_article', name: '生成生图文章' },
   { key: 'cover', name: '生成配图 (需要公众号文章2)' },
   { key: 'timeline', name: '生成时间轴', skipKeys: ['timeline_parts', 'timeline_merge'] },
-  { key: 'clips', name: '短视频打点', skipKeys: ['clips_parts', 'clips_merge'] }
+  { key: 'clips', name: '短视频打点', skipKeys: ['clips_parts', 'clips_merge'] },
+  { key: 'short_subtitle', name: '短视频逐字稿 (≤16字/行)' }
+];
+
+// 短视频工作流：只跑 转码 → 上传COS → ASR → 短视频逐字稿，其它全部跳过
+const SHORT_VIDEO_SKIP_STEPS = [
+  'split_srt', 'merge_srt', 'summary_parts', 'full_transcript', 'summary_merge',
+  'clips_parts', 'timeline_parts', 'clips_merge', 'timeline_merge',
+  'article', 'article2', 'image_article', 'cover'
 ];
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -195,7 +203,7 @@ async function uploadFile(file) {
     activeUploads.delete(placeholderId);
     showNotification('\u4e0a\u4f20\u6210\u529f\uff0c\u8bf7\u9009\u62e9\u8981\u6267\u884c\u7684\u6b65\u9aa4', 'success');
     await loadTasks();
-    setTimeout(() => showStepModal(data.taskId), 500);
+    setTimeout(() => showWorkflowTypeModal(data.taskId), 500);
   } catch (err) {
     activeUploads.delete(placeholderId);
     renderTasks();
@@ -230,9 +238,64 @@ async function downloadFromUrl() {
   }
 }
 
+function showWorkflowTypeModal(taskId) {
+  pendingTaskId = taskId;
+  const body = document.getElementById('step-modal-body');
+  const footer = document.getElementById('step-modal-footer');
+  document.querySelector('#step-modal .modal-header h3').textContent = '选择工作流类型';
+  footer.style.display = 'none';
+
+  body.innerHTML = `
+    <p class="step-modal-hint">请选择要执行的工作流：</p>
+    <div class="workflow-type-options">
+      <button class="workflow-type-card" type="button" data-type="live">
+        <div class="workflow-type-title">🎬 直播工作流</div>
+        <div class="workflow-type-desc">转码 → ASR → 分段总结 → 公众号文章 / 时间轴 / 短视频打点 / 配图 等完整产物</div>
+      </button>
+      <button class="workflow-type-card" type="button" data-type="short">
+        <div class="workflow-type-title">📝 短视频工作流</div>
+        <div class="workflow-type-desc">只做：音频处理 → ASR → 逐字稿（≤16字/行），适合剪辑素材</div>
+      </button>
+    </div>
+  `;
+
+  body.querySelectorAll('.workflow-type-card').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const type = btn.dataset.type;
+      if (type === 'live') {
+        showStepModal(taskId);
+      } else {
+        startShortVideoWorkflow(taskId);
+      }
+    });
+  });
+
+  stepModal.classList.add('active');
+}
+
+async function startShortVideoWorkflow(taskId) {
+  stepModal.classList.remove('active');
+  document.getElementById('step-modal-footer').style.display = '';
+  pendingTaskId = null;
+
+  try {
+    await requestJson(`${API_BASE}/tasks/${taskId}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skipSteps: SHORT_VIDEO_SKIP_STEPS })
+    });
+    showNotification('短视频工作流已启动', 'success');
+    await loadTasks();
+  } catch (err) {
+    showNotification(`启动失败: ${err.message}`, 'error');
+  }
+}
+
 function showStepModal(taskId) {
   pendingTaskId = taskId;
   const body = document.getElementById('step-modal-body');
+  document.querySelector('#step-modal .modal-header h3').textContent = '选择执行步骤';
+  document.getElementById('step-modal-footer').style.display = '';
   body.innerHTML = `
     <p class="step-modal-hint">\u4ee5\u4e0b\u57fa\u7840\u6b65\u9aa4\u5c06\u81ea\u52a8\u6267\u884c\uff08\u4e0d\u53ef\u8df3\u8fc7\uff09\uff1a</p>
     <div class="step-required-list">
@@ -462,7 +525,7 @@ function renderTasks() {
         <div class="task-actions">
           <button class="btn secondary" onclick="showTaskDetail('${task.id}')">\u8be6\u60c5</button>
           ${taskFolder ? `<button class="btn secondary" onclick="showFiles('${task.id}')">\u6587\u4ef6</button>` : ''}
-          ${task.status === 'pending' ? `<button class="btn success" onclick="showStepModal('${task.id}')">\u914d\u7f6e\u5e76\u542f\u52a8</button>` : ''}
+          ${task.status === 'pending' ? `<button class="btn success" onclick="showWorkflowTypeModal('${task.id}')">\u914d\u7f6e\u5e76\u542f\u52a8</button>` : ''}
           ${task.status === 'partial' ? `<button class="btn success" onclick="startWorkflow('${task.id}')">\u7ee7\u7eed</button>` : ''}
           ${task.status === 'failed' ? `<button class="btn primary" onclick="retryTask('${task.id}')">\u91cd\u8bd5</button>` : ''}
           ${!isRunning && ['partial', 'failed', 'completed'].includes(task.status) ? `<button class="btn secondary" onclick="branchTask('${task.id}')">\u5206\u652f\u4efb\u52a1</button>` : ''}
@@ -592,7 +655,7 @@ function appendTaskLog(taskId, event) {
     live.stepProgress = 100;
     live.progressDetail = 'Download complete';
     showNotification('Download complete. Choose steps to continue.', 'success');
-    loadTasks().then(() => setTimeout(() => showStepModal(taskId), 300));
+    loadTasks().then(() => setTimeout(() => showWorkflowTypeModal(taskId), 300));
     return;
   }
 

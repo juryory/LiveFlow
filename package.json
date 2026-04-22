@@ -21,6 +21,7 @@
     "merge-timeline": "node script/11_gen_timeline.js merge",
     "gen-clips": "node script/12_gen_clips.js",
     "merge-clips": "node script/12_gen_clips.js merge",
+    "short-subtitle": "node script/15_gen_short_subtitle.js",
     "cleanup": "node script/14_cleanup.js"
   },
   "dependencies": {
