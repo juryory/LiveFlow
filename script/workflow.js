@@ -33,27 +33,29 @@ const renderHtml = require('./13_render_html');
 let dbInitialized = false;
 
 const WORKFLOW_STEPS = [
-  { key: 'transcode', order: 0, name: '\u8f6c\u7801' },
-  { key: 'upload', order: 1, name: '\u4e0a\u4f20COS' },
-  { key: 'asr', order: 2, name: 'ASR\u8bc6\u522b' },
-  { key: 'split_srt', order: 3, name: '\u62c6\u5206\u5b57\u5e55' },
-  { key: 'merge_srt', order: 4, name: '\u5408\u5e76\u5b57\u5e55' },
-  { key: 'summary_parts', order: 5, name: '\u5206\u6bb5\u603b\u7ed3', taskKey: 'summary' },
-  { key: 'full_transcript', order: 6, name: '\u751f\u6210\u5b8c\u6574\u5b57\u5e55' },
-  { key: 'summary_merge', order: 7, name: '\u5408\u5e76\u603b\u7ed3' },
-  { key: 'timeline', order: 8, name: '\u751f\u6210\u65f6\u95f4\u8f74', taskKey: 'timeline' },
-  { key: 'clips', order: 9, name: '\u77ed\u89c6\u9891\u6253\u70b9', taskKey: 'clips' },
-  { key: 'article', order: 10, name: '\u751f\u6210\u516c\u4f17\u53f7\u6587\u7ae01', taskKey: 'article' },
-  { key: 'article2', order: 11, name: '\u751f\u6210\u516c\u4f17\u53f7\u6587\u7ae02', taskKey: 'article2' },
-  { key: 'image_article', order: 12, name: '\u751f\u6210\u751f\u56fe\u6587\u7ae0', taskKey: 'imageArticle' },
-  { key: 'cover', order: 13, name: '\u751f\u6210\u914d\u56fe', taskKey: 'cover' }
+  { key: 'transcode', order: 0, name: '转码' },
+  { key: 'upload', order: 1, name: '上传COS' },
+  { key: 'asr', order: 2, name: 'ASR识别' },
+  { key: 'split_srt', order: 3, name: '拆分字幕' },
+  { key: 'merge_srt', order: 4, name: '两两合并字幕' },
+  { key: 'summary_parts', order: 5, name: '分段总结', taskKey: 'summary' },
+  { key: 'full_transcript', order: 6, name: '生成完整字幕' },
+  { key: 'summary_merge', order: 7, name: '合并总结' },
+  { key: 'clips_parts', order: 8, name: '分段短视频打点', taskKey: 'clips' },
+  { key: 'timeline_parts', order: 9, name: '分段时间轴', taskKey: 'timeline' },
+  { key: 'clips_merge', order: 10, name: '合并短视频打点' },
+  { key: 'timeline_merge', order: 11, name: '合并时间轴' },
+  { key: 'article', order: 12, name: '生成公众号文章1', taskKey: 'article' },
+  { key: 'article2', order: 13, name: '生成公众号文章2', taskKey: 'article2' },
+  { key: 'image_article', order: 14, name: '生成生图文章', taskKey: 'imageArticle' },
+  { key: 'cover', order: 15, name: '生成配图', taskKey: 'cover' }
 ];
 
 const STEP_KEY_MAP = new Map(WORKFLOW_STEPS.map((step) => [step.key, step]));
 const PARALLEL_STEP_GROUPS = [
   ['merge_srt', 'summary_parts', 'full_transcript'],
-  ['summary_merge', 'timeline', 'clips'],
-  ['article', 'article2', 'image_article']
+  ['summary_merge', 'clips_parts', 'timeline_parts'],
+  ['clips_merge', 'timeline_merge', 'article', 'article2', 'image_article']
 ];
 const PARALLEL_STEP_GROUP_MAP = new Map(
   PARALLEL_STEP_GROUPS.flatMap((group) => group.map((key) => [key, group]))
@@ -152,19 +154,21 @@ class Workflow {
 
     this.audioPath = path.join(this.workDir, `${this.videoName}.mp3`);
     this.srtPath = path.join(this.workDir, `${this.videoName}.srt`);
-    this.splitDir = path.join(this.workDir, '\u62c6\u5206\u5b57\u5e55');
-    this.mergedDir = path.join(this.splitDir, '\u5408\u5e76\u5b57\u5e55');
-    this.summaryDir = path.join(this.workDir, '\u5206\u6bb5\u603b\u7ed3');
-    this.fullTranscriptPath = path.join(this.splitDir, '__\u5b8c\u6574\u5b57\u5e55.txt');
-    this.mergedSummaryPath = path.join(this.workDir, `${this.videoName}-\u5206\u6bb5\u603b\u7ed3.md`);
-    this.articlePath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae01.md`);
-    this.articleHtmlPath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae01.html`);
-    this.article2Path = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae02.md`);
-    this.article2HtmlPath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u6587\u7ae02.html`);
-    this.imageArticlePath = path.join(this.workDir, `${this.videoName}-\u751f\u56fe\u6587\u7ae0.md`);
-    this.coverPath = path.join(this.workDir, `${this.videoName}-\u516c\u4f17\u53f7\u914d\u56fe.jpg`);
-    this.timelinePath = path.join(this.workDir, `${this.videoName}-\u65f6\u95f4\u8f74.md`);
-    this.clipsPath = path.join(this.workDir, `${this.videoName}-\u77ed\u89c6\u9891\u6253\u70b9.md`);
+    this.splitDir = path.join(this.workDir, '拆分字幕');
+    this.mergedDir = path.join(this.splitDir, '合并字幕');
+    this.summaryDir = path.join(this.workDir, '分段总结');
+    this.fullTranscriptPath = path.join(this.splitDir, '__完整字幕.txt');
+    this.mergedSummaryPath = path.join(this.workDir, `${this.videoName}-分段总结.md`);
+    this.articlePath = path.join(this.workDir, `${this.videoName}-公众号文章1.md`);
+    this.articleHtmlPath = path.join(this.workDir, `${this.videoName}-公众号文章1.html`);
+    this.article2Path = path.join(this.workDir, `${this.videoName}-公众号文章2.md`);
+    this.article2HtmlPath = path.join(this.workDir, `${this.videoName}-公众号文章2.html`);
+    this.imageArticlePath = path.join(this.workDir, `${this.videoName}-生图文章.md`);
+    this.coverPath = path.join(this.workDir, `${this.videoName}-公众号配图.jpg`);
+    this.timelineDir = path.join(this.workDir, '分段时间轴');
+    this.timelinePath = path.join(this.workDir, `${this.videoName}-时间轴.md`);
+    this.clipsDir = path.join(this.workDir, '分段短视频打点');
+    this.clipsPath = path.join(this.workDir, `${this.videoName}-短视频打点.md`);
     this.cosUrl = null;
   }
 
@@ -227,12 +231,12 @@ class Workflow {
 
     if (dirExists(rows.get('split_srt')?.output_path)) {
       this.splitDir = rows.get('split_srt').output_path;
-      this.mergedDir = path.join(this.splitDir, '\u5408\u5e76\u5b57\u5e55');
-      this.fullTranscriptPath = artifactState.fullTranscriptPath || path.join(this.splitDir, '__\u5b8c\u6574\u5b57\u5e55.txt');
+      this.mergedDir = path.join(this.splitDir, '合并字幕');
+      this.fullTranscriptPath = artifactState.fullTranscriptPath || path.join(this.splitDir, '__完整字幕.txt');
     } else if (dirExists(artifactState.splitDir)) {
       this.splitDir = artifactState.splitDir;
-      this.mergedDir = artifactState.mergedDir || path.join(this.splitDir, '\u5408\u5e76\u5b57\u5e55');
-      this.fullTranscriptPath = artifactState.fullTranscriptPath || path.join(this.splitDir, '__\u5b8c\u6574\u5b57\u5e55.txt');
+      this.mergedDir = artifactState.mergedDir || path.join(this.splitDir, '合并字幕');
+      this.fullTranscriptPath = artifactState.fullTranscriptPath || path.join(this.splitDir, '__完整字幕.txt');
     }
 
     if (dirExists(rows.get('merge_srt')?.output_path)) {
@@ -285,14 +289,26 @@ class Workflow {
       this.coverPath = artifactState.coverPath;
     }
 
-    if (fileExists(rows.get('timeline')?.output_path)) {
-      this.timelinePath = rows.get('timeline').output_path;
+    if (dirExists(rows.get('timeline_parts')?.output_path)) {
+      this.timelineDir = rows.get('timeline_parts').output_path;
+    } else if (dirExists(artifactState.timelineDir)) {
+      this.timelineDir = artifactState.timelineDir;
+    }
+
+    if (fileExists(rows.get('timeline_merge')?.output_path)) {
+      this.timelinePath = rows.get('timeline_merge').output_path;
     } else if (fileExists(artifactState.timelinePath)) {
       this.timelinePath = artifactState.timelinePath;
     }
 
-    if (fileExists(rows.get('clips')?.output_path)) {
-      this.clipsPath = rows.get('clips').output_path;
+    if (dirExists(rows.get('clips_parts')?.output_path)) {
+      this.clipsDir = rows.get('clips_parts').output_path;
+    } else if (dirExists(artifactState.clipsDir)) {
+      this.clipsDir = artifactState.clipsDir;
+    }
+
+    if (fileExists(rows.get('clips_merge')?.output_path)) {
+      this.clipsPath = rows.get('clips_merge').output_path;
     } else if (fileExists(artifactState.clipsPath)) {
       this.clipsPath = artifactState.clipsPath;
     }
@@ -312,12 +328,12 @@ class Workflow {
 
     const startIndex = getStepIndex(this.startFromStep);
     if (startIndex < 0) {
-      throw new Error('\u7f3a\u5c11\u6709\u6548\u7684 startFromStep');
+      throw new Error('缺少有效的 startFromStep');
     }
 
     if (this.mode === 'step_only') {
       if (this.endAtStep && this.endAtStep !== this.startFromStep) {
-        throw new Error('step_only \u6a21\u5f0f\u8981\u6c42 startFromStep \u4e0e endAtStep \u76f8\u540c');
+        throw new Error('step_only 模式要求 startFromStep 与 endAtStep 相同');
       }
 
       return {
@@ -328,7 +344,7 @@ class Workflow {
 
     const endIndex = this.endAtStep ? getStepIndex(this.endAtStep) : WORKFLOW_STEPS.length - 1;
     if (endIndex < startIndex) {
-      throw new Error('endAtStep \u4e0d\u80fd\u65e9\u4e8e startFromStep');
+      throw new Error('endAtStep 不能早于 startFromStep');
     }
 
     return {
@@ -356,7 +372,7 @@ class Workflow {
     }
 
     if (errors.length > 0) {
-      throw new Error(`\u6a21\u578b\u914d\u7f6e\u4e0d\u5b8c\u6574: ${errors.join('\uff1b')}`);
+      throw new Error(`模型配置不完整: ${errors.join('；')}`);
     }
   }
 
@@ -416,9 +432,13 @@ class Workflow {
         return [this.imageArticlePath];
       case 'cover':
         return [this.coverPath];
-      case 'timeline':
+      case 'timeline_parts':
+        return [this.timelineDir];
+      case 'timeline_merge':
         return [this.timelinePath];
-      case 'clips':
+      case 'clips_parts':
+        return [this.clipsDir];
+      case 'clips_merge':
         return [this.clipsPath];
       default:
         return [];
@@ -454,36 +474,43 @@ class Workflow {
   getDependencies(stepKey) {
     switch (stepKey) {
       case 'transcode':
-        return [{ label: '\u5a92\u4f53\u6587\u4ef6', type: 'file', value: this.videoPath }];
+        return [{ label: '媒体文件', type: 'file', value: this.videoPath }];
       case 'upload':
-        return [{ label: '\u97f3\u9891\u6587\u4ef6', type: 'file', value: this.audioPath }];
+        return [{ label: '音频文件', type: 'file', value: this.audioPath }];
       case 'asr':
-        return [{ label: 'COS \u97f3\u9891\u5730\u5740', type: 'value', value: this.cosUrl }];
+        return [{ label: 'COS 音频地址', type: 'value', value: this.cosUrl }];
       case 'split_srt':
-        return [{ label: '\u5b57\u5e55\u6587\u4ef6', type: 'file', value: this.srtPath }];
+        return [{ label: '字幕文件', type: 'file', value: this.srtPath }];
       case 'merge_srt':
         return [
-          { label: '\u62c6\u5206\u5b57\u5e55\u76ee\u5f55', type: 'dir', value: this.splitDir },
+          { label: '拆分字幕目录', type: 'dir', value: this.splitDir },
           { label: 'metadata.json', type: 'file', value: path.join(this.splitDir, 'metadata.json') }
         ];
       case 'summary_parts':
-        return [{ label: '\u62c6\u5206\u5b57\u5e55\u76ee\u5f55', type: 'dir', value: this.splitDir }];
+        return [{ label: '拆分字幕目录', type: 'dir', value: this.splitDir }];
       case 'full_transcript':
         return [
-          { label: '\u62c6\u5206\u5b57\u5e55\u76ee\u5f55', type: 'dir', value: this.splitDir },
+          { label: '拆分字幕目录', type: 'dir', value: this.splitDir },
           { label: 'metadata.json', type: 'file', value: path.join(this.splitDir, 'metadata.json') }
         ];
       case 'summary_merge':
-        return [{ label: '\u5206\u6bb5\u603b\u7ed3\u76ee\u5f55', type: 'dir', value: this.summaryDir }];
+        return [{ label: '分段总结目录', type: 'dir', value: this.summaryDir }];
       case 'article':
       case 'article2':
       case 'image_article':
-        return [{ label: '\u5408\u5e76\u603b\u7ed3\u6587\u4ef6', type: 'file', value: this.mergedSummaryPath }];
+        return [{ label: '合并总结文件', type: 'file', value: this.mergedSummaryPath }];
       case 'cover':
-        return [{ label: '\u516c\u4f17\u53f7\u6587\u7ae02', type: 'file', value: this.article2Path }];
-      case 'timeline':
-      case 'clips':
-        return [{ label: '\u5b8c\u6574\u5b57\u5e55', type: 'file', value: this.fullTranscriptPath }];
+        return [{ label: '公众号文章2', type: 'file', value: this.article2Path }];
+      case 'timeline_parts':
+      case 'clips_parts':
+        return [
+          { label: '两两合并字幕目录', type: 'dir', value: this.mergedDir },
+          { label: '两两合并 metadata.json', type: 'file', value: path.join(this.mergedDir, 'metadata.json') }
+        ];
+      case 'timeline_merge':
+        return [{ label: '分段时间轴目录', type: 'dir', value: this.timelineDir }];
+      case 'clips_merge':
+        return [{ label: '分段短视频打点目录', type: 'dir', value: this.clipsDir }];
       default:
         return [];
     }
@@ -515,10 +542,14 @@ class Workflow {
         return [this.imageArticlePath];
       case 'cover':
         return [this.coverPath];
-      case 'timeline':
-        return [this.timelinePath, this.fullTranscriptPath].filter(Boolean);
-      case 'clips':
-        return [this.clipsPath, this.fullTranscriptPath].filter(Boolean);
+      case 'timeline_parts':
+        return [this.timelineDir];
+      case 'timeline_merge':
+        return [this.timelinePath].filter(Boolean);
+      case 'clips_parts':
+        return [this.clipsDir];
+      case 'clips_merge':
+        return [this.clipsPath].filter(Boolean);
       default:
         return [];
     }
@@ -540,7 +571,7 @@ class Workflow {
     }
 
     if (missing.length > 0) {
-      throw new Error(`\u7f3a\u5c11\u4f9d\u8d56\u8f93\u5165\uff0c\u65e0\u6cd5\u6267\u884c ${getStepByKey(stepKey).name}: ${missing.join('\uff1b')}`);
+      throw new Error(`缺少依赖输入，无法执行 ${getStepByKey(stepKey).name}: ${missing.join('；')}`);
     }
   }
 
@@ -561,7 +592,9 @@ class Workflow {
       article2HtmlPath: fileExists(this.article2HtmlPath) ? this.article2HtmlPath : null,
       imageArticlePath: fileExists(this.imageArticlePath) ? this.imageArticlePath : null,
       coverPath: fileExists(this.coverPath) ? this.coverPath : null,
+      timelineDir: dirExists(this.timelineDir) ? this.timelineDir : null,
       timelinePath: fileExists(this.timelinePath) ? this.timelinePath : null,
+      clipsDir: dirExists(this.clipsDir) ? this.clipsDir : null,
       clipsPath: fileExists(this.clipsPath) ? this.clipsPath : null,
       cosOutputs: this.uploadedOutputs
     };
@@ -626,7 +659,7 @@ class Workflow {
       }
       return url;
     } catch (err) {
-      logger.warn(`\u8f93\u51fa\u6587\u4ef6\u4e0a\u4f20 COS \u5931\u8d25: ${err.message}`, this.taskId);
+      logger.warn(`输出文件上传 COS 失败: ${err.message}`, this.taskId);
       return null;
     }
   }
@@ -715,7 +748,7 @@ class Workflow {
         };
       case 'cover': {
         if (!fileExists(this.article2Path)) {
-          throw new Error('\u7f3a\u5c11\u516c\u4f17\u53f7\u6587\u7ae02\u6587\u4ef6\uff0c\u65e0\u6cd5\u751f\u6210\u914d\u56fe');
+          throw new Error('缺少公众号文章2文件，无法生成配图');
         }
         await genCover.generateCoverFromArticle(this.article2Path, this.coverPath, this.taskId);
         await this.uploadOutputToCos(this.coverPath, stepKey);
@@ -724,29 +757,43 @@ class Workflow {
           outputPaths: [this.coverPath]
         };
       }
-      case 'timeline':
-        await genTimeline.generateTimeline(this.fullTranscriptPath, this.timelinePath, this.taskId);
+      case 'timeline_parts':
+        ensureDir(this.timelineDir);
+        await genTimeline.generateTimelineParts(this.mergedDir, this.timelineDir, this.taskId);
+        return {
+          outputPath: this.timelineDir,
+          outputPaths: [this.timelineDir]
+        };
+      case 'timeline_merge':
+        genTimeline.mergeTimeline(this.timelineDir, this.timelinePath, this.taskId);
         await this.uploadOutputToCos(this.timelinePath, stepKey);
         return {
           outputPath: this.timelinePath,
-          outputPaths: [this.timelinePath, this.fullTranscriptPath]
+          outputPaths: [this.timelinePath]
         };
-      case 'clips':
-        await genClips.generateClips(this.fullTranscriptPath, this.clipsPath, this.taskId);
+      case 'clips_parts':
+        ensureDir(this.clipsDir);
+        await genClips.generateClipsParts(this.mergedDir, this.clipsDir, this.taskId);
+        return {
+          outputPath: this.clipsDir,
+          outputPaths: [this.clipsDir]
+        };
+      case 'clips_merge':
+        genClips.mergeClips(this.clipsDir, this.clipsPath, this.taskId);
         await this.uploadOutputToCos(this.clipsPath, stepKey);
         return {
           outputPath: this.clipsPath,
-          outputPaths: [this.clipsPath, this.fullTranscriptPath]
+          outputPaths: [this.clipsPath]
         };
       default:
-        throw new Error(`\u672a\u77e5\u6b65\u9aa4: ${stepKey}`);
+        throw new Error(`未知步骤: ${stepKey}`);
     }
   }
 
   async executeStep(step) {
     const row = stepOps.getByTaskKey(this.taskId, step.key);
     if (!row) {
-      throw new Error(`\u7f3a\u5c11\u6b65\u9aa4\u8bb0\u5f55: ${step.key}`);
+      throw new Error(`缺少步骤记录: ${step.key}`);
     }
 
     this.validateStepDependencies(step.key);
@@ -873,7 +920,7 @@ class Workflow {
       lastExecutedStep: this.lastExecutedStep
     });
 
-    logger.info(`\u5f00\u59cb\u5de5\u4f5c\u6d41 (${this.mode})`, this.taskId);
+    logger.info(`开始工作流 (${this.mode})`, this.taskId);
 
     try {
       for (let index = startIndex; index <= endIndex; index += 1) {
@@ -911,7 +958,7 @@ class Workflow {
         lastExecutedStep: WORKFLOW_STEPS[endIndex].key
       });
 
-      logger.success(`\u5de5\u4f5c\u6d41${finalStatus === 'completed' ? '\u5b8c\u6210' : '\u90e8\u5206\u5b8c\u6210'}`, this.taskId);
+      logger.success(`工作流${finalStatus === 'completed' ? '完成' : '部分完成'}`, this.taskId);
 
       return {
         success: true,
@@ -920,7 +967,7 @@ class Workflow {
         outputs: this.buildArtifactsSnapshot()
       };
     } catch (err) {
-      logger.error(`\u5de5\u4f5c\u6d41\u5931\u8d25: ${err.message}`, this.taskId);
+      logger.error(`工作流失败: ${err.message}`, this.taskId);
       return {
         success: false,
         status: 'failed',

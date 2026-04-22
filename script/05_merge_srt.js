@@ -1,7 +1,11 @@
 /**
- * Merge subtitle artifacts for downstream steps.
- * Keep one output file per split segment so the configured segment length
- * remains consistent across later summary/timeline stages.
+ * 将拆分字幕两两合并（按 PRD 第二章第 2 步）：
+ *   part1 + part2 → part1+2
+ *   part3 + part4 → part3+4
+ *   ...
+ * 奇数尾段保持单独：part{N}
+ *
+ * 合并时按时间戳去重，消除 split 步骤引入的 overlap 冗余。
  */
 
 const fs = require('fs');
@@ -19,8 +23,55 @@ const readMetadata = (inputDir, taskId = null) => {
   return JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
 };
 
+const parseTextLine = (line) => {
+  const match = line.match(/^\[(\d{2}):(\d{2}):(\d{2})\]\s*(.*)$/);
+  if (!match) return null;
+  const [, hh, mm, ss, text] = match;
+  return {
+    seconds: Number(hh) * 3600 + Number(mm) * 60 + Number(ss),
+    raw: line
+  };
+};
+
+const dedupeTextLines = (lines) => {
+  const seen = new Set();
+  const result = [];
+  for (const line of lines) {
+    const trimmed = line.trimEnd();
+    if (!trimmed) continue;
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+};
+
+const dedupeSubtitles = (subtitles) => {
+  const seen = new Set();
+  const result = [];
+  for (const sub of subtitles) {
+    const key = `${sub.startTime}|${sub.endTime}|${sub.text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(sub);
+  }
+  result.sort((a, b) => a.startTime - b.startTime || a.endTime - b.endTime);
+  return result;
+};
+
+const buildPairs = (segments) => {
+  const pairs = [];
+  for (let i = 0; i < segments.length; i += 2) {
+    const left = segments[i];
+    const right = segments[i + 1] || null;
+    const label = right ? `part${left.index}+${right.index}` : `part${left.index}`;
+    pairs.push({ label, members: right ? [left, right] : [left] });
+  }
+  return pairs;
+};
+
 const mergeSrt = (inputDir, outputDir, taskId = null) => {
-  logger.step('合并字幕', 'start', taskId);
+  logger.step('两两合并字幕', 'start', taskId);
   ensureDir(outputDir);
 
   const metadata = readMetadata(inputDir, taskId);
@@ -32,28 +83,63 @@ const mergeSrt = (inputDir, outputDir, taskId = null) => {
     throw new Error('没有可合并的字幕段落');
   }
 
+  const pairs = buildPairs(segments);
+  const mergedMeta = [];
   const outputFiles = [];
 
-  for (const segment of segments) {
-    const partLabel = `part${segment.index}`;
-    const segmentTxtPath = path.join(inputDir, segment.txt);
-    const segmentSrtPath = path.join(inputDir, segment.srt);
+  for (const pair of pairs) {
+    const mergedSrtPath = path.join(outputDir, `${baseName}-${pair.label}.srt`);
+    const mergedTxtPath = path.join(outputDir, `${baseName}-${pair.label}.txt`);
 
-    const textContent = fs.readFileSync(segmentTxtPath, 'utf8');
-    const srtSubtitles = parseSrt(fs.readFileSync(segmentSrtPath, 'utf8'));
+    const combinedSubtitles = [];
+    const combinedTextLines = [];
+    let startTime = Infinity;
+    let endTime = -Infinity;
 
-    const mergedSrtPath = path.join(outputDir, `${baseName}-${partLabel}.srt`);
-    const mergedTxtPath = path.join(outputDir, `${baseName}-${partLabel}.txt`);
+    for (const segment of pair.members) {
+      const segmentSrtPath = path.join(inputDir, segment.srt);
+      const segmentTxtPath = path.join(inputDir, segment.txt);
 
-    fs.writeFileSync(mergedSrtPath, generateSrt(srtSubtitles), 'utf8');
-    fs.writeFileSync(mergedTxtPath, textContent, 'utf8');
+      const srtContent = fs.readFileSync(segmentSrtPath, 'utf8');
+      const txtContent = fs.readFileSync(segmentTxtPath, 'utf8');
+
+      combinedSubtitles.push(...parseSrt(srtContent));
+      combinedTextLines.push(...txtContent.split(/\r?\n/));
+
+      startTime = Math.min(startTime, segment.startTime);
+      endTime = Math.max(endTime, segment.endTime);
+    }
+
+    const dedupedSubs = dedupeSubtitles(combinedSubtitles);
+    const dedupedLines = dedupeTextLines(combinedTextLines)
+      .map((line) => ({ line, seconds: parseTextLine(line)?.seconds ?? 0 }))
+      .sort((a, b) => a.seconds - b.seconds)
+      .map((item) => item.line);
+
+    fs.writeFileSync(mergedSrtPath, generateSrt(dedupedSubs), 'utf8');
+    fs.writeFileSync(mergedTxtPath, dedupedLines.join('\n') + '\n', 'utf8');
+
+    mergedMeta.push({
+      label: pair.label,
+      members: pair.members.map((m) => m.index),
+      srt: path.basename(mergedSrtPath),
+      txt: path.basename(mergedTxtPath),
+      startTime,
+      endTime
+    });
 
     outputFiles.push(mergedTxtPath);
-    logger.debug(`处理段落 ${partLabel}`, taskId);
+    logger.debug(`合并 ${pair.label} -> ${outputFiles.length} 文件`, taskId);
   }
 
-  logger.step('合并字幕', 'complete', taskId);
-  logger.success(`已生成 ${outputFiles.length} 个字幕文件`, taskId);
+  fs.writeFileSync(
+    path.join(outputDir, 'metadata.json'),
+    JSON.stringify({ baseName, pairs: mergedMeta }, null, 2),
+    'utf8'
+  );
+
+  logger.step('两两合并字幕', 'complete', taskId);
+  logger.success(`已生成 ${outputFiles.length} 份两两合并字幕`, taskId);
   return outputFiles;
 };
 
@@ -98,7 +184,7 @@ if (require.main === module) {
   } else {
     Promise.resolve(mergeSrt(inputDir, outputPath))
       .then((files) => {
-        console.log(`已生成 ${files.length} 个合并文件`);
+        console.log(`已生成 ${files.length} 份合并字幕`);
         process.exit(0);
       })
       .catch((err) => {

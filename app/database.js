@@ -18,13 +18,17 @@ const WORKFLOW_STEP_KEYS = [
   'summary_parts',
   'full_transcript',
   'summary_merge',
+  'clips_parts',
+  'timeline_parts',
+  'clips_merge',
+  'timeline_merge',
   'article',
   'article2',
   'image_article',
-  'cover',
-  'timeline',
-  'clips'
+  'cover'
 ];
+
+const LEGACY_STEP_KEYS_TO_DROP = ['clips', 'timeline'];
 
 const ALLOWED_TABLES = new Set(['tasks', 'task_steps', 'settings']);
 const VALID_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -152,8 +156,10 @@ function stepKeyFromRecord(step) {
     ['article2', ['article2']],
     ['image_article', ['imagearticle']],
     ['cover', ['cover']],
-    ['timeline', ['timeline']],
-    ['clips', ['clips']]
+    ['clips_parts', ['clips_parts']],
+    ['clips_merge', ['clips_merge', 'mergeclips']],
+    ['timeline_parts', ['timeline_parts']],
+    ['timeline_merge', ['timeline_merge', 'mergetimeline']]
   ];
 
   for (const [stepKey, patterns] of heuristics) {
@@ -237,6 +243,15 @@ function migrateStepColumns() {
   }
 
   db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_steps_task_key_unique ON task_steps(task_id, step_key)');
+}
+
+function dropLegacyStepKeys() {
+  if (!Array.isArray(LEGACY_STEP_KEYS_TO_DROP) || LEGACY_STEP_KEYS_TO_DROP.length === 0) return;
+  const placeholders = LEGACY_STEP_KEYS_TO_DROP.map(() => '?').join(', ');
+  db.run(
+    `DELETE FROM task_steps WHERE step_key IN (${placeholders})`,
+    LEGACY_STEP_KEYS_TO_DROP
+  );
 }
 
 function reconcileInterruptedRuns() {
@@ -329,6 +344,7 @@ async function initDatabase() {
 
   migrateTaskColumns();
   migrateStepColumns();
+  dropLegacyStepKeys();
   reconcileInterruptedRuns();
   saveDatabase();
 

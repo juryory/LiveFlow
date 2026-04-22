@@ -36,8 +36,8 @@ const OPTIONAL_STEPS = [
   { key: 'article2', name: '生成公众号文章2' },
   { key: 'image_article', name: '生成生图文章' },
   { key: 'cover', name: '生成配图 (需要公众号文章2)' },
-  { key: 'timeline', name: '生成时间轴' },
-  { key: 'clips', name: '短视频打点' }
+  { key: 'timeline', name: '生成时间轴', skipKeys: ['timeline_parts', 'timeline_merge'] },
+  { key: 'clips', name: '短视频打点', skipKeys: ['clips_parts', 'clips_merge'] }
 ];
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -257,7 +257,7 @@ async function confirmStepModal() {
 
   const checkboxes = document.querySelectorAll('#step-modal-body .step-checkbox');
   const checkedKeys = new Set([...checkboxes].filter((cb) => cb.checked).map((cb) => cb.dataset.key));
-  const skipSteps = OPTIONAL_STEPS.map((s) => s.key).filter((k) => !checkedKeys.has(k));
+  const skipSteps = OPTIONAL_STEPS.flatMap((s) => (checkedKeys.has(s.key) ? [] : (s.skipKeys || [s.key])));
 
   stepModal.classList.remove('active');
   const taskId = pendingTaskId;
