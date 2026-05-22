@@ -419,7 +419,11 @@ class Workflow {
   getCleanupPaths(stepKey) {
     switch (stepKey) {
       case 'transcode':
-        return [this.audioPath];
+        // Don't delete the source file if audioPath and videoPath point to the same file
+        // (e.g. uploading an .mp3 whose output name would be identical to the input)
+        return path.resolve(this.audioPath) !== path.resolve(this.videoPath)
+          ? [this.audioPath]
+          : [];
       case 'upload':
         return [];
       case 'asr':

@@ -168,11 +168,13 @@ async function launchWorkflow(task, options) {
         logger.success(`\u5de5\u4f5c\u6d41\u6267\u884c\u5b8c\u6210 (${result.status})`, task.id);
       } else {
         logger.error(`\u5de5\u4f5c\u6d41\u6267\u884c\u5931\u8d25: ${result.error}`, task.id);
+        taskOps.update(task.id, { status: 'failed', error_message: result.error || '\u672a\u77e5\u9519\u8bef' });
       }
     })
     .catch((err) => {
       runningWorkflows.delete(task.id);
       logger.error(`\u5de5\u4f5c\u6d41\u5f02\u5e38: ${err.message}`, task.id);
+      taskOps.update(task.id, { status: 'failed', error_message: err.message });
     });
 }
 

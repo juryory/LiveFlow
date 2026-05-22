@@ -48,6 +48,12 @@ const transcode = (inputPath, outputDir, taskId = null) => {
     logger.info(`输入文件: ${resolvedInputPath}`, taskId);
     logger.info(`输出文件: ${outputPath}`, taskId);
 
+    let totalDuration = 0;
+    try {
+      const info = await getMediaInfo(resolvedInputPath);
+      totalDuration = Number(info.duration) || 0;
+    } catch (_) { /* ignore — progress will just not be reported */ }
+
     ffmpeg(safeInputPath)
       .noVideo()
       .audioCodec('libmp3lame')
@@ -63,9 +69,22 @@ const transcode = (inputPath, outputDir, taskId = null) => {
         logger.debug(`ffmpeg命令: ${commandLine}`, taskId);
       })
       .on('progress', (progress) => {
-        if (progress.percent) {
-          const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0));
-          logger.progress('转码', percent, taskId, `转码进度 ${percent.toFixed(1)}%`);
+        const rawPercent = Number(progress.percent);
+        let percent;
+        if (Number.isFinite(rawPercent) && rawPercent >= 0) {
+          percent = rawPercent;
+        } else if (totalDuration > 0 && progress.timemark) {
+          const parts = progress.timemark.split(':');
+          if (parts.length === 3) {
+            const elapsed = Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+            if (Number.isFinite(elapsed)) {
+              percent = (elapsed / totalDuration) * 100;
+            }
+          }
+        }
+        if (percent != null) {
+          const clamped = Math.max(0, Math.min(100, percent));
+          logger.progress('转码', clamped, taskId, `转码进度 ${clamped.toFixed(1)}%`);
         }
       })
       .on('end', () => {
@@ -92,6 +111,10 @@ const getMediaInfo = (inputPath) => {
   const ffmpegPath = config.tools.ffmpegPath;
   if (ffmpegPath) {
     ffmpeg.setFfmpegPath(ffmpegPath);
+    const ffprobePath = path.join(path.dirname(ffmpegPath), `ffprobe${path.extname(ffmpegPath)}`);
+    if (fs.existsSync(ffprobePath)) {
+      ffmpeg.setFfprobePath(ffprobePath);
+    }
   }
 
   return new Promise((resolve, reject) => {
