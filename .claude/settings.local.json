@@ -11,7 +11,10 @@
       "Bash(sed -n '490,503p' script/workflow.js)",
       "Bash(sed -n '748,765p' script/workflow.js)",
       "Bash(cat)",
-      "Read(//tmp/**)"
+      "Read(//tmp/**)",
+      "PowerShell(Get-ChildItem C:\\\\Users\\\\LianXian01\\\\Documents\\\\GitHub\\\\LiveFlow\\\\app\\\\public -Recurse | Where-Object { !$_.PSIsContainer } | Select-Object FullName)",
+      "PowerShell(head *)",
+      "PowerShell(git *)"
     ]
   }
 }
