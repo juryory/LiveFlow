@@ -8,8 +8,6 @@ let tasks = [];
 let refreshInterval = null;
 let currentTaskDetailId = null;
 
-const dropzone = document.getElementById('dropzone');
-const fileInput = document.getElementById('file-input');
 const urlInput = document.getElementById('url-input');
 const urlBtn = document.getElementById('url-btn');
 const tasksList = document.getElementById('tasks-list');
@@ -28,18 +26,42 @@ const taskLiveState = new Map();
 const activeUploads = new Map();
 const MAX_TASK_LOGS = 200;
 
-// Pending task for step modal
-let pendingTaskId = null;
+// Step modal context: { taskId } for an existing task, or { placeholderId } for a live drop still uploading
+let stepModalContext = null;
+// Live uploads awaiting step selection: placeholderId -> { taskId, skipSteps, started, cancelled }
+const liveUploadState = new Map();
 
+// 生图文章 优先展示在最前，并默认勾选
 const OPTIONAL_STEPS = [
+  { key: 'image_article', name: '生成生图文章 ⭐' },
   { key: 'article', name: '生成公众号文章1' },
   { key: 'article2', name: '生成公众号文章2' },
-  { key: 'image_article', name: '生成生图文章' },
   { key: 'cover', name: '生成配图 (需要公众号文章2)' },
   { key: 'timeline', name: '生成时间轴', skipKeys: ['timeline_parts', 'timeline_merge'] },
   { key: 'clips', name: '短视频打点', skipKeys: ['clips_parts', 'clips_merge'] },
   { key: 'short_subtitle', name: '短视频逐字稿 (≤16字/行)' }
 ];
+
+// 记忆上一次的步骤选择；首次默认全部勾选（含生图文章）
+const STEP_STORAGE_KEY = 'liveflow_selected_steps';
+const DEFAULT_CHECKED_STEPS = OPTIONAL_STEPS.map((step) => step.key);
+
+function getRememberedSteps() {
+  try {
+    const raw = localStorage.getItem(STEP_STORAGE_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return new Set(arr);
+    }
+  } catch (_) { /* ignore */ }
+  return new Set(DEFAULT_CHECKED_STEPS);
+}
+
+function saveRememberedSteps(keys) {
+  try {
+    localStorage.setItem(STEP_STORAGE_KEY, JSON.stringify([...keys]));
+  } catch (_) { /* ignore */ }
+}
 
 // 短视频工作流：只跑 转码 → 上传COS → ASR → 短视频逐字稿，其它全部跳过
 const SHORT_VIDEO_SKIP_STEPS = [
@@ -73,26 +95,55 @@ function initTabs() {
 }
 
 function initDropzone() {
-  dropzone.addEventListener('click', () => fileInput.click());
-  dropzone.addEventListener('dragover', (event) => {
+  setupDropzone(
+    document.getElementById('dropzone-live'),
+    document.getElementById('file-input-live'),
+    'live'
+  );
+  setupDropzone(
+    document.getElementById('dropzone-short'),
+    document.getElementById('file-input-short'),
+    'short'
+  );
+}
+
+function setupDropzone(zone, input, type) {
+  if (!zone || !input) return;
+  zone.addEventListener('click', () => input.click());
+  zone.addEventListener('dragover', (event) => {
     event.preventDefault();
-    dropzone.classList.add('dragover');
+    zone.classList.add('dragover');
   });
-  dropzone.addEventListener('dragleave', () => {
-    dropzone.classList.remove('dragover');
+  zone.addEventListener('dragleave', () => {
+    zone.classList.remove('dragover');
   });
-  dropzone.addEventListener('drop', (event) => {
+  zone.addEventListener('drop', (event) => {
     event.preventDefault();
-    dropzone.classList.remove('dragover');
+    zone.classList.remove('dragover');
     if (event.dataTransfer.files.length > 0) {
-      uploadFile(event.dataTransfer.files[0]);
+      handleUpload(event.dataTransfer.files[0], type);
     }
   });
-  fileInput.addEventListener('change', () => {
-    if (fileInput.files.length > 0) {
-      uploadFile(fileInput.files[0]);
+  input.addEventListener('change', () => {
+    if (input.files.length > 0) {
+      handleUpload(input.files[0], type);
     }
+    input.value = '';
   });
+}
+
+function handleUpload(file, type) {
+  if (type === 'short') {
+    // 短视频：直接上传，上传完成后自动执行短视频工作流
+    uploadFile(file, 'short');
+    return;
+  }
+
+  // 直播：拖入即可选择步骤，无需等待上传完成；上传完成后自动按所选步骤启动
+  const placeholderId = `uploading_${Date.now()}`;
+  liveUploadState.set(placeholderId, { taskId: null, skipSteps: null, started: false, cancelled: false });
+  showStepModal({ placeholderId });
+  uploadFile(file, 'live', placeholderId);
 }
 
 function initUrlUpload() {
@@ -115,14 +166,8 @@ function initModals() {
   document.getElementById('close-content-modal').addEventListener('click', () => {
     contentModal.classList.remove('active');
   });
-  document.getElementById('close-step-modal').addEventListener('click', () => {
-    pendingTaskId = null;
-    stepModal.classList.remove('active');
-  });
-  document.getElementById('step-modal-cancel').addEventListener('click', () => {
-    pendingTaskId = null;
-    stepModal.classList.remove('active');
-  });
+  document.getElementById('close-step-modal').addEventListener('click', closeStepModal);
+  document.getElementById('step-modal-cancel').addEventListener('click', closeStepModal);
   document.getElementById('step-modal-confirm').addEventListener('click', confirmStepModal);
 
   [taskModal, filesModal, contentModal, stepModal].forEach((modal) => {
@@ -132,12 +177,25 @@ function initModals() {
           currentTaskDetailId = null;
         }
         if (modal === stepModal) {
-          pendingTaskId = null;
+          closeStepModal();
+          return;
         }
         modal.classList.remove('active');
       }
     });
   });
+}
+
+// 关闭步骤/工作流类型选择弹窗；若为直播拖入流程则标记取消，避免上传完成后自动启动
+function closeStepModal() {
+  if (stepModalContext?.placeholderId) {
+    const entry = liveUploadState.get(stepModalContext.placeholderId);
+    if (entry && !entry.started) {
+      entry.cancelled = true;
+    }
+  }
+  stepModalContext = null;
+  stepModal.classList.remove('active');
 }
 
 async function requestJson(url, options = {}) {
@@ -188,12 +246,12 @@ function uploadWithProgress(formData, placeholderId) {
   });
 }
 
-async function uploadFile(file) {
+async function uploadFile(file, workflowType, placeholderId) {
   const formData = new FormData();
   formData.append('video', file);
 
   // 立即在任务列表显示上传占位
-  const placeholderId = `uploading_${Date.now()}`;
+  if (!placeholderId) placeholderId = `uploading_${Date.now()}`;
   activeUploads.set(placeholderId, { name: file.name, size: file.size, progress: 0 });
   renderTasks();
   document.querySelector('.tasks-section')?.scrollIntoView({ behavior: 'smooth' });
@@ -201,13 +259,48 @@ async function uploadFile(file) {
   try {
     const data = await uploadWithProgress(formData, placeholderId);
     activeUploads.delete(placeholderId);
-    showNotification('\u4e0a\u4f20\u6210\u529f\uff0c\u8bf7\u9009\u62e9\u8981\u6267\u884c\u7684\u6b65\u9aa4', 'success');
     await loadTasks();
-    setTimeout(() => showWorkflowTypeModal(data.taskId), 500);
+
+    if (workflowType === 'short') {
+      startShortVideoWorkflow(data.taskId);
+      return;
+    }
+
+    // \u76f4\u64ad\uff1a\u4e0a\u4f20\u5b8c\u6210\uff0c\u8bb0\u5f55 taskId\uff0c\u82e5\u6b65\u9aa4\u5df2\u9009\u597d\u5219\u7acb\u5373\u542f\u52a8
+    const entry = liveUploadState.get(placeholderId);
+    if (entry && !entry.cancelled) {
+      entry.taskId = data.taskId;
+      maybeStartLive(placeholderId);
+    } else {
+      showNotification('\u4e0a\u4f20\u5b8c\u6210\uff0c\u53ef\u5728\u4efb\u52a1\u5361\u7247\u4e0a\u914d\u7f6e\u5e76\u542f\u52a8', 'info');
+    }
   } catch (err) {
     activeUploads.delete(placeholderId);
+    liveUploadState.delete(placeholderId);
     renderTasks();
     showNotification(`\u4e0a\u4f20\u5931\u8d25: ${err.message}`, 'error');
+  }
+}
+
+// \u76f4\u64ad\u4e0a\u4f20\uff1ataskId \u4e0e skipSteps \u90fd\u5c31\u7eea\u540e\u81ea\u52a8\u542f\u52a8
+async function maybeStartLive(placeholderId) {
+  const entry = liveUploadState.get(placeholderId);
+  if (!entry || entry.started || entry.cancelled) return;
+  if (!entry.taskId || !entry.skipSteps) return;
+
+  entry.started = true;
+  liveUploadState.delete(placeholderId);
+
+  try {
+    await requestJson(`${API_BASE}/tasks/${entry.taskId}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skipSteps: entry.skipSteps })
+    });
+    showNotification('\u76f4\u64ad\u5de5\u4f5c\u6d41\u5df2\u542f\u52a8', 'success');
+    await loadTasks();
+  } catch (err) {
+    showNotification(`\u542f\u52a8\u5931\u8d25: ${err.message}`, 'error');
   }
 }
 
@@ -239,7 +332,7 @@ async function downloadFromUrl() {
 }
 
 function showWorkflowTypeModal(taskId) {
-  pendingTaskId = taskId;
+  stepModalContext = { taskId };
   const body = document.getElementById('step-modal-body');
   const footer = document.getElementById('step-modal-footer');
   document.querySelector('#step-modal .modal-header h3').textContent = '选择工作流类型';
@@ -263,7 +356,7 @@ function showWorkflowTypeModal(taskId) {
     btn.addEventListener('click', () => {
       const type = btn.dataset.type;
       if (type === 'live') {
-        showStepModal(taskId);
+        showStepModal({ taskId });
       } else {
         startShortVideoWorkflow(taskId);
       }
@@ -276,7 +369,7 @@ function showWorkflowTypeModal(taskId) {
 async function startShortVideoWorkflow(taskId) {
   stepModal.classList.remove('active');
   document.getElementById('step-modal-footer').style.display = '';
-  pendingTaskId = null;
+  stepModalContext = null;
 
   try {
     await requestJson(`${API_BASE}/tasks/${taskId}/start`, {
@@ -291,8 +384,10 @@ async function startShortVideoWorkflow(taskId) {
   }
 }
 
-function showStepModal(taskId) {
-  pendingTaskId = taskId;
+// context: { taskId } 现有任务；或 { placeholderId } 直播拖入、上传进行中
+function showStepModal(context) {
+  stepModalContext = context;
+  const remembered = getRememberedSteps();
   const body = document.getElementById('step-modal-body');
   document.querySelector('#step-modal .modal-header h3').textContent = '选择执行步骤';
   document.getElementById('step-modal-footer').style.display = '';
@@ -305,7 +400,7 @@ function showStepModal(taskId) {
     <div class="step-options">
       ${OPTIONAL_STEPS.map((step) => `
         <label class="step-option">
-          <input type="checkbox" class="step-checkbox" data-key="${step.key}" ${step.key === 'image_article' ? '' : 'checked'}>
+          <input type="checkbox" class="step-checkbox" data-key="${step.key}" ${remembered.has(step.key) ? 'checked' : ''}>
           <span>${step.name}</span>
         </label>
       `).join('')}
@@ -316,16 +411,33 @@ function showStepModal(taskId) {
 }
 
 async function confirmStepModal() {
-  if (!pendingTaskId) return;
+  const context = stepModalContext;
+  if (!context) return;
 
   const checkboxes = document.querySelectorAll('#step-modal-body .step-checkbox');
   const checkedKeys = new Set([...checkboxes].filter((cb) => cb.checked).map((cb) => cb.dataset.key));
+  saveRememberedSteps(checkedKeys);
   const skipSteps = OPTIONAL_STEPS.flatMap((s) => (checkedKeys.has(s.key) ? [] : (s.skipKeys || [s.key])));
 
+  stepModalContext = null;
   stepModal.classList.remove('active');
-  const taskId = pendingTaskId;
-  pendingTaskId = null;
 
+  // 直播拖入流程：上传可能仍在进行，记录所选步骤，待上传完成后自动启动
+  if (context.placeholderId) {
+    const entry = liveUploadState.get(context.placeholderId);
+    if (entry && !entry.cancelled) {
+      entry.skipSteps = skipSteps;
+      if (entry.taskId) {
+        maybeStartLive(context.placeholderId);
+      } else {
+        showNotification('已记录执行步骤，上传完成后将自动启动', 'info');
+      }
+    }
+    return;
+  }
+
+  // 现有任务：立即启动
+  const taskId = context.taskId;
   try {
     await requestJson(`${API_BASE}/tasks/${taskId}/start`, {
       method: 'POST',
@@ -340,7 +452,7 @@ async function confirmStepModal() {
 }
 
 async function startWorkflow(taskId) {
-  showStepModal(taskId);
+  showStepModal({ taskId });
 }
 
 async function executeTask(taskId, payload, successMessage) {
@@ -654,8 +766,8 @@ function appendTaskLog(taskId, event) {
     const live = getTaskLiveState(taskId);
     live.stepProgress = 100;
     live.progressDetail = 'Download complete';
-    showNotification('Download complete. Choose steps to continue.', 'success');
-    loadTasks().then(() => setTimeout(() => showWorkflowTypeModal(taskId), 300));
+    showNotification('下载完成，请选择要执行的步骤', 'success');
+    loadTasks().then(() => setTimeout(() => showStepModal({ taskId }), 300));
     return;
   }
 

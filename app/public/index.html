@@ -31,17 +31,33 @@
 
       <!-- 文件上传 -->
       <div class="tab-content active" id="upload-tab">
-        <div class="dropzone" id="dropzone">
-          <div class="dropzone-content">
-            <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="17 8 12 3 7 8"></polyline>
-              <line x1="12" y1="3" x2="12" y2="15"></line>
-            </svg>
-            <p>拖拽视频或音频文件到这里，或点击选择文件</p>
-            <p class="hint">视频：MP4 / MOV / AVI / MKV 等；音频：MP3 / WAV / M4A / AAC / FLAC / OGG</p>
+        <div class="dropzone-group">
+          <div class="dropzone live" id="dropzone-live">
+            <div class="dropzone-content">
+              <div class="dropzone-badge live">🎬 直播工作流</div>
+              <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              <p>拖拽直播视频/音频到这里，或点击选择</p>
+              <p class="hint">拖入后立即选择要生成的内容，上传完成即自动执行</p>
+            </div>
+            <input type="file" id="file-input-live" accept=".mp4,.mov,.avi,.mkv,.flv,.wmv,.mp3,.wav,.m4a,.aac,.flac,.ogg,audio/*,video/*" hidden>
           </div>
-          <input type="file" id="file-input" accept=".mp4,.mov,.avi,.mkv,.flv,.wmv,.mp3,.wav,.m4a,.aac,.flac,.ogg,audio/*,video/*" hidden>
+          <div class="dropzone short" id="dropzone-short">
+            <div class="dropzone-content">
+              <div class="dropzone-badge short">📝 短视频工作流</div>
+              <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              <p>拖拽短视频素材到这里，或点击选择</p>
+              <p class="hint">仅做：音频处理 → ASR → 逐字稿（≤16字/行），上传后自动执行</p>
+            </div>
+            <input type="file" id="file-input-short" accept=".mp4,.mov,.avi,.mkv,.flv,.wmv,.mp3,.wav,.m4a,.aac,.flac,.ogg,audio/*,video/*" hidden>
+          </div>
         </div>
       </div>
 

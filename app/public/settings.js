@@ -39,6 +39,58 @@ let browserTargetId = null;
 let browserParent = null;
 const TOOL_PATH_INPUT_IDS = ['FFMPEG_PATH', 'YTDLP_PATH'];
 
+// 各模型源的折叠状态（按 sourceId 记忆，持久化到 localStorage）
+const COLLAPSED_SOURCES_KEY = 'liveflow_collapsed_sources';
+
+function loadCollapsedSources() {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_SOURCES_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(arr)) return new Set(arr.map(String));
+  } catch (_) { /* ignore */ }
+  return new Set();
+}
+
+const collapsedSources = loadCollapsedSources();
+
+function saveCollapsedSources() {
+  try {
+    localStorage.setItem(COLLAPSED_SOURCES_KEY, JSON.stringify([...collapsedSources]));
+  } catch (_) { /* ignore */ }
+}
+
+function isSourceCollapsed(sourceId) {
+  return collapsedSources.has(String(sourceId));
+}
+
+function toggleSourceCollapse(sourceId) {
+  const id = String(sourceId);
+  if (collapsedSources.has(id)) {
+    collapsedSources.delete(id);
+  } else {
+    collapsedSources.add(id);
+  }
+  saveCollapsedSources();
+  renderModelSources();
+}
+
+function setAllSourcesCollapsed(collapsed) {
+  collapsedSources.clear();
+  if (collapsed) {
+    state.modelSources.forEach((source) => collapsedSources.add(String(source.id)));
+  }
+  saveCollapsedSources();
+  renderModelSources();
+}
+
+function expandAllSources() {
+  setAllSourcesCollapsed(false);
+}
+
+function collapseAllSources() {
+  setAllSourcesCollapsed(true);
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -371,12 +423,17 @@ function renderModelSources() {
         }).join('')
       : '<div class="empty-box">还没有模型，先点击“获取模型”或“手动添加模型”。</div>';
 
+    const collapsed = isSourceCollapsed(source.id);
+
     return `
-      <div class="source-card">
+      <div class="source-card${collapsed ? ' collapsed' : ''}">
         <div class="source-head">
-          <div>
-            <div class="source-title">${escapeHtml(source.name || source.protocol)}</div>
-            <div class="source-meta">${source.lastConnectionTest ? escapeHtml(`${source.lastConnectionTest.success ? '连接成功' : '连接失败'} · ${formatTimestamp(source.lastConnectionTest.testedAt)}`) : '未测试连接'}</div>
+          <div class="source-head-main" onclick="toggleSourceCollapse('${escapeHtml(source.id)}')" title="${collapsed ? '展开' : '折叠'}">
+            <button class="collapse-toggle" type="button" aria-label="${collapsed ? '展开' : '折叠'}" onclick="event.stopPropagation();toggleSourceCollapse('${escapeHtml(source.id)}')">▾</button>
+            <div>
+              <div class="source-title">${escapeHtml(source.name || source.protocol)}<span class="model-count">${source.models.length} 个模型</span></div>
+              <div class="source-meta">${source.lastConnectionTest ? escapeHtml(`${source.lastConnectionTest.success ? '连接成功' : '连接失败'} · ${formatTimestamp(source.lastConnectionTest.testedAt)}`) : '未测试连接'}</div>
+            </div>
           </div>
           <div class="inline-actions">
             <button class="btn secondary btn-sm" type="button" onclick="testModelSource('${escapeHtml(source.id)}')">测试连接</button>
@@ -386,6 +443,7 @@ function renderModelSources() {
           </div>
         </div>
 
+        <div class="source-body"${collapsed ? ' hidden' : ''}>
         <div class="form-row">
           <div class="form-group">
             <label>模型源名称</label>
@@ -421,6 +479,7 @@ function renderModelSources() {
         ${source.protocol !== 'openai-compatible' ? `<div class="legacy-note">当前使用 ${escapeHtml(source.protocol)} 协议适配。</div>` : ''}
         <div class="test-result ${source.lastConnectionTest ? (source.lastConnectionTest.success ? 'success' : 'error') : ''}" style="${source.lastConnectionTest ? 'display:block;' : 'display:none;'}" id="source-test-${escapeHtml(source.id)}">${source.lastConnectionTest ? escapeHtml(source.lastConnectionTest.message || '') : ''}</div>
         <div class="model-list">${modelsHtml}</div>
+        </div>
       </div>
     `;
   }).join('');

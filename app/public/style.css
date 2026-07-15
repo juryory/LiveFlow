@@ -82,10 +82,22 @@ body {
 }
 
 /* 拖拽上传区域 */
+.dropzone-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 640px) {
+  .dropzone-group {
+    grid-template-columns: 1fr;
+  }
+}
+
 .dropzone {
   border: 2px dashed #d1d5db;
   border-radius: 12px;
-  padding: 60px 20px;
+  padding: 40px 20px;
   text-align: center;
   cursor: pointer;
   transition: all 0.2s;
@@ -95,6 +107,31 @@ body {
 .dropzone.dragover {
   border-color: #2563eb;
   background: #eff6ff;
+}
+
+.dropzone.short:hover,
+.dropzone.short.dragover {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+
+.dropzone-badge {
+  display: inline-block;
+  font-size: 0.9em;
+  font-weight: 600;
+  padding: 4px 12px;
+  border-radius: 999px;
+  margin-bottom: 14px;
+}
+
+.dropzone-badge.live {
+  color: #2563eb;
+  background: #dbeafe;
+}
+
+.dropzone-badge.short {
+  color: #16a34a;
+  background: #dcfce7;
 }
 
 .dropzone-content {

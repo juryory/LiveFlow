@@ -31,6 +31,13 @@
     .sources-toolbar, .bindings-toolbar, .save-bar, .source-head, .top-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     .source-list, .model-list, .bindings-list { display: grid; gap: 14px; }
     .source-card { border: 1px solid #e5e7eb; border-radius: 14px; padding: 18px; background: #fbfdff; }
+    .source-head-main { display: flex; align-items: center; gap: 10px; cursor: pointer; flex: 1; min-width: 0; }
+    .collapse-toggle { border: none; background: transparent; font-size: 1em; line-height: 1; color: #6b7280; cursor: pointer; padding: 4px; border-radius: 6px; transition: transform 0.15s, background 0.15s; }
+    .collapse-toggle:hover { background: #eef2ff; color: #2563eb; }
+    .source-card.collapsed .collapse-toggle { transform: rotate(-90deg); }
+    .source-card.collapsed { padding-bottom: 14px; background: #f7f8fa; }
+    .source-body[hidden] { display: none; }
+    .model-count { font-size: 0.78em; font-weight: 500; color: #6b7280; background: #eef2f7; padding: 2px 8px; border-radius: 999px; margin-left: 8px; }
     .source-title { font-size: 1em; font-weight: 700; color: #111827; }
     .source-meta { font-size: 0.84em; color: #6b7280; margin-top: 4px; }
     .model-item { border: 1px solid #e5e7eb; border-radius: 12px; padding: 14px; background: white; }
@@ -191,7 +198,11 @@
           <h2>模型源</h2>
           <p class="section-desc">默认填写 API 形式、API 链接、API Key 即可。后续可以获取模型、手动添加模型，并为不同任务分别选择。</p>
         </div>
-        <button class="btn primary btn-sm" type="button" onclick="addModelSource()">+ 新增模型源</button>
+        <div class="inline-actions">
+          <button class="btn secondary btn-sm" type="button" onclick="expandAllSources()">展开全部</button>
+          <button class="btn secondary btn-sm" type="button" onclick="collapseAllSources()">折叠全部</button>
+          <button class="btn primary btn-sm" type="button" onclick="addModelSource()">+ 新增模型源</button>
+        </div>
       </div>
       <div class="source-list" id="model-sources"></div>
     </section>
