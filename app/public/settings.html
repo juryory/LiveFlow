@@ -116,6 +116,16 @@
         <p class="hint">也支持从资源管理器把可执行文件直接拖到输入框里。</p>
         <div class="test-result" id="test-ytdlp-result"></div>
       </div>
+      <div class="form-group">
+        <label for="DEEPFILTER_BIN">DeepFilterNet 可执行文件（deep-filter）</label>
+        <div class="input-with-btn">
+          <input type="text" id="DEEPFILTER_BIN" placeholder="留空不启用；在 PATH 中可直接填 deep-filter">
+          <button class="btn secondary btn-sm" type="button" onclick="pickExecutable('DEEPFILTER_BIN')">选择</button>
+          <button class="btn secondary btn-sm" type="button" onclick="testTool('deepfilter')">测试</button>
+        </div>
+        <p class="hint">配合“音频降噪 → 降噪引擎”选 DeepFilterNet 使用。已放到 /usr/bin 等 PATH 目录时直接填 <code>deep-filter</code> 即可。</p>
+        <div class="test-result" id="test-deepfilter-result"></div>
+      </div>
     </section>
 
     <section class="settings-section">
@@ -205,10 +215,37 @@
           <p class="hint">关闭后仅保留高通/低通/响度归一化，不做降噪。</p>
         </div>
         <div class="form-group">
+          <label for="AUDIO_DENOISE_ENGINE">降噪引擎</label>
+          <select id="AUDIO_DENOISE_ENGINE">
+            <option value="rnnoise">RNNoise（内置，无需安装，较弱）</option>
+            <option value="deepfilter">DeepFilterNet（需服务器安装，效果更好）</option>
+          </select>
+          <p class="hint">选 DeepFilterNet 时需在下方填其可执行文件路径；不可用会自动回退 RNNoise。</p>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="DEEPFILTER_ATTEN_LIMIT">DeepFilterNet 衰减上限 dB（可选）</label>
+          <input type="number" id="DEEPFILTER_ATTEN_LIMIT" min="0" max="100" placeholder="0">
+          <p class="hint">仅 DeepFilterNet 引擎生效。0=不限制（最强降噪）；设为 20~40 可保留更多环境感、更自然。可执行文件路径在上方“工具路径”里配置。</p>
+        </div>
+        <div></div>
+        <div class="form-group">
           <label for="AUDIO_DENOISE_MIX">降噪强度 (mix)</label>
           <input type="number" id="AUDIO_DENOISE_MIX" step="0.05" min="-1" max="1" placeholder="0.85">
           <p class="hint">范围 -1~1。越接近 1 越干净，越低保留越多原声更自然，默认 0.85。</p>
         </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="AUDIO_NORMALIZE_FIRST">降噪与放大顺序</label>
+          <select id="AUDIO_NORMALIZE_FIRST">
+            <option value="false">先降噪后放大（推荐）</option>
+            <option value="true">先放大后降噪</option>
+          </select>
+          <p class="hint">推荐先降噪：避免响度归一化把残余噪声重新放大。可切换对比效果。</p>
+        </div>
+        <div></div>
       </div>
       <div class="form-row">
         <div class="form-group">

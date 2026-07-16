@@ -82,10 +82,14 @@ const BASE_DEFAULTS = {
   AI_SUMMARY_CONCURRENCY: '10',
   AI_IMAGE_TIMEOUT_MS: '300000',
   AUDIO_DENOISE_ENABLED: 'true',
+  AUDIO_DENOISE_ENGINE: 'rnnoise',
   AUDIO_DENOISE_MIX: '0.85',
   AUDIO_HIGHPASS: '120',
   AUDIO_LOWPASS: '13000',
-  RNNOISE_MODEL_PATH: ''
+  AUDIO_NORMALIZE_FIRST: 'false',
+  RNNOISE_MODEL_PATH: '',
+  DEEPFILTER_BIN: '',
+  DEEPFILTER_ATTEN_LIMIT: '0'
 };
 
 function getMaskedScalarSettings() {
@@ -446,6 +450,24 @@ router.post('/settings/test-ytdlp', (req, res) => {
     }
 
     return res.json({ success: true, version: stdout.trim() });
+  });
+});
+
+router.post('/settings/test-deepfilter', (req, res) => {
+  const binPath = req.body?.path || 'deep-filter';
+
+  execFile(binPath, ['--help'], { timeout: 10000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+    if (err) {
+      const detail = String(stderr || stdout || '').trim();
+      const suffix = detail ? ` | ${detail.slice(0, 200)}` : '';
+      return res.status(400).json({
+        success: false,
+        error: `DeepFilterNet 不可用: ${err.message}${suffix}`
+      });
+    }
+
+    const firstLine = String(stdout || stderr || '').split('\n').map((l) => l.trim()).find(Boolean) || 'deep-filter';
+    return res.json({ success: true, version: firstLine });
   });
 });
 

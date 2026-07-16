@@ -10,7 +10,8 @@ const SCALAR_SETTING_KEYS = [
   'ALIYUN_API_KEY', 'ALIYUN_BASE_URL',
   'SRT_SEGMENT_MINUTES', 'SRT_OVERLAP_MINUTES',
   'AI_TEMPERATURE', 'AI_TOP_P', 'AI_MAX_TOKENS', 'AI_RETRY_COUNT', 'AI_RETRY_DELAY', 'AI_SUMMARY_CONCURRENCY', 'AI_IMAGE_TIMEOUT_MS',
-  'AUDIO_DENOISE_ENABLED', 'AUDIO_DENOISE_MIX', 'AUDIO_HIGHPASS', 'AUDIO_LOWPASS', 'RNNOISE_MODEL_PATH'
+  'AUDIO_DENOISE_ENABLED', 'AUDIO_DENOISE_ENGINE', 'AUDIO_DENOISE_MIX', 'AUDIO_HIGHPASS', 'AUDIO_LOWPASS', 'AUDIO_NORMALIZE_FIRST',
+  'RNNOISE_MODEL_PATH', 'DEEPFILTER_BIN', 'DEEPFILTER_ATTEN_LIMIT'
 ];
 
 const SECRET_KEYS = new Set(['TENCENT_SECRET_KEY', 'ALIYUN_API_KEY', 'SETTINGS_ACCESS_PASSWORD']);
@@ -38,7 +39,13 @@ const state = {
 
 let browserTargetId = null;
 let browserParent = null;
-const TOOL_PATH_INPUT_IDS = ['FFMPEG_PATH', 'YTDLP_PATH'];
+const TOOL_PATH_INPUT_IDS = ['FFMPEG_PATH', 'YTDLP_PATH', 'DEEPFILTER_BIN'];
+
+const TOOL_TEST_MAP = {
+  ffmpeg: { inputId: 'FFMPEG_PATH', resultId: 'test-ffmpeg-result', endpoint: '/api/settings/test-ffmpeg' },
+  ytdlp: { inputId: 'YTDLP_PATH', resultId: 'test-ytdlp-result', endpoint: '/api/settings/test-ytdlp' },
+  deepfilter: { inputId: 'DEEPFILTER_BIN', resultId: 'test-deepfilter-result', endpoint: '/api/settings/test-deepfilter' }
+};
 
 // 模型源默认折叠；只记忆用户主动展开过的源（按 sourceId 持久化到 localStorage）
 const EXPANDED_SOURCES_KEY = 'liveflow_expanded_sources';
@@ -928,22 +935,21 @@ function initImportInput() {
 }
 
 async function testTool(tool) {
-  const isFFmpeg = tool === 'ffmpeg';
-  const input = document.getElementById(isFFmpeg ? 'FFMPEG_PATH' : 'YTDLP_PATH');
-  const resultId = isFFmpeg ? 'test-ffmpeg-result' : 'test-ytdlp-result';
-  const endpoint = isFFmpeg ? '/api/settings/test-ffmpeg' : '/api/settings/test-ytdlp';
+  const meta = TOOL_TEST_MAP[tool];
+  if (!meta) return;
+  const input = document.getElementById(meta.inputId);
 
-  setResult(resultId, 'info', '测试中...');
+  setResult(meta.resultId, 'info', '测试中...');
 
   try {
-    const data = await requestJson(endpoint, {
+    const data = await requestJson(meta.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: input.value })
     });
-    setResult(resultId, 'success', `可用：${data.version}`);
+    setResult(meta.resultId, 'success', `可用：${data.version}`);
   } catch (err) {
-    setResult(resultId, 'error', err.message);
+    setResult(meta.resultId, 'error', err.message);
   }
 }
 
