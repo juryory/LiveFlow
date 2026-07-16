@@ -49,11 +49,18 @@ const buildBaseFilters = () => {
   ];
 };
 
-const execFileAsync = (bin, args, label, timeout = 600000) => new Promise((resolve, reject) => {
-  execFile(bin, args, { timeout, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+const execFileAsync = (bin, args, label, opts = {}) => new Promise((resolve, reject) => {
+  const { timeout = 600000, env } = opts;
+  execFile(bin, args, {
+    timeout,
+    // DFN 把音频写到磁盘（-o 目录），这里只缓冲日志；配合 RUST_LOG=error 日志极小，128MB 是纯余量
+    maxBuffer: 128 * 1024 * 1024,
+    env: env || process.env
+  }, (err, stdout, stderr) => {
     if (err) {
+      const killedHint = err.killed ? '（进程被终止，可能超时）' : '';
       const tail = stderr ? ` | ${String(stderr).trim().slice(-400)}` : '';
-      reject(new Error(`${label}失败: ${err.message}${tail}`));
+      reject(new Error(`${label}失败${killedHint}: ${err.message}${tail}`));
       return;
     }
     resolve({ stdout, stderr });
@@ -82,20 +89,28 @@ const runDeepFilterDenoise = async (inputPath, outputPath, workDir, taskId) => {
   try {
     logger.info('降噪: 使用 DeepFilterNet (外部命令行模型)', taskId);
 
-    // 1) 提取 48kHz 单声道 wav（DFN 按 48k 训练），先做高通去低频轰鸣
+    // 1) 提取 48kHz 单声道 wav（DFN 按 48k 训练），先做高通去低频轰鸣；
+    //    降 3dB 留出余量，避免 DFN 输出削波（clipping），后续 loudnorm 会补回响度
     await execFileAsync(ffmpegBin, [
       '-y', '-i', inputPath, '-vn',
-      '-af', `highpass=f=${highpass},aresample=48000`,
+      '-af', `highpass=f=${highpass},volume=-3dB,aresample=48000`,
       '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', tmpIn
     ], 'DeepFilterNet 预处理');
 
-    // 2) DeepFilterNet 降噪；-D 补偿模型延迟以保持时间轴对齐
+    // 2) DeepFilterNet 降噪；-D 补偿模型延迟以保持时间轴对齐。
+    //    RUST_LOG=error 抑制逐帧削波告警刷屏（否则 stderr 可能撑爆缓冲）；超时可配置，默认 30 分钟
     const dfnArgs = ['-o', outDir, '-D'];
     if (Number.isFinite(audioCfg.deepfilterAttenLimit) && audioCfg.deepfilterAttenLimit > 0) {
       dfnArgs.push('-a', String(audioCfg.deepfilterAttenLimit));
     }
     dfnArgs.push(tmpIn);
-    await execFileAsync(bin, dfnArgs, 'DeepFilterNet 降噪');
+    const dfnTimeout = Number.isFinite(audioCfg.deepfilterTimeoutMs) && audioCfg.deepfilterTimeoutMs > 0
+      ? audioCfg.deepfilterTimeoutMs
+      : 2400000;
+    await execFileAsync(bin, dfnArgs, 'DeepFilterNet 降噪', {
+      timeout: dfnTimeout,
+      env: { ...process.env, RUST_LOG: 'error' }
+    });
 
     // 3) 取 DFN 输出的 wav
     const produced = fs.existsSync(outDir)

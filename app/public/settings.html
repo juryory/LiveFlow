@@ -222,7 +222,11 @@
           <input type="number" id="DEEPFILTER_ATTEN_LIMIT" min="0" max="100" placeholder="0">
           <p class="hint">仅 DeepFilterNet 引擎生效。0=不限制（最强降噪）；设为 20~40 可保留更多环境感、更自然。可执行文件路径在上方“工具路径”里配置。</p>
         </div>
-        <div></div>
+        <div class="form-group">
+          <label for="DEEPFILTER_TIMEOUT_MS">DeepFilterNet 超时 ms</label>
+          <input type="number" id="DEEPFILTER_TIMEOUT_MS" min="60000" step="60000" placeholder="2400000">
+          <p class="hint">DFN 在 CPU 上处理长音频较慢，超时会自动降级 RNNoise。默认 2400000（40 分钟）。长音频/弱服务器可调大。</p>
+        </div>
         <div class="form-group">
           <label for="AUDIO_DENOISE_MIX">降噪强度 (mix)</label>
           <input type="number" id="AUDIO_DENOISE_MIX" step="0.05" min="-1" max="1" placeholder="0.85">

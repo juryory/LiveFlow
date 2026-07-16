@@ -89,6 +89,7 @@ module.exports = {
       denoiseMix: mix,
       deepfilterBin: s.get('DEEPFILTER_BIN', ''),
       deepfilterAttenLimit: parseInt(s.get('DEEPFILTER_ATTEN_LIMIT', 0)) || 0,
+      deepfilterTimeoutMs: parseInt(s.get('DEEPFILTER_TIMEOUT_MS', 2400000)) || 2400000,
       highpass: parseInt(s.get('AUDIO_HIGHPASS', 120)),
       lowpass: parseInt(s.get('AUDIO_LOWPASS', 13000))
     };
