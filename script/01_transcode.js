@@ -19,6 +19,52 @@ const checkFfmpeg = () => {
   });
 };
 
+// 把模型路径转成能安全嵌入 ffmpeg 滤波器图的形式。
+// ffmpeg 滤波器图里冒号是参数分隔符，Windows 盘符(C:)无法可靠转义，
+// 因此改用相对于进程工作目录的正斜杠相对路径(不含冒号)。
+// 若无法生成安全的相对路径(如模型在其他盘符)，返回 null，交由上层回退。
+const toFilterModelPath = (absPath) => {
+  try {
+    let rel = path.relative(process.cwd(), path.resolve(absPath));
+    rel = rel.split(path.sep).join('/');
+    // 相对路径里若仍出现冒号，说明跨盘符无法安全嵌入
+    if (!rel || rel.includes(':')) return null;
+    return rel;
+  } catch (_) {
+    return null;
+  }
+};
+
+// 构建音频滤波器链：高通去低频轰鸣 -> 神经网络降噪 -> 低通去高频嘶声 -> 响度归一化
+const buildAudioFilters = (taskId = null) => {
+  const audioCfg = config.audio || {};
+  const highpass = Number.isFinite(audioCfg.highpass) ? audioCfg.highpass : 120;
+  const lowpass = Number.isFinite(audioCfg.lowpass) ? audioCfg.lowpass : 13000;
+
+  const filters = [`highpass=f=${highpass}`];
+
+  if (audioCfg.denoiseEnabled !== false) {
+    const modelPath = audioCfg.rnnoiseModelPath;
+    const filterModelPath = modelPath && fs.existsSync(modelPath) ? toFilterModelPath(modelPath) : null;
+    if (filterModelPath) {
+      const mix = Number.isFinite(audioCfg.denoiseMix) ? audioCfg.denoiseMix : 0.85;
+      // arnndn：基于 RNN 的神经网络降噪，mix 保留部分原声让人声更自然
+      filters.push(`arnndn=m=${filterModelPath}:mix=${mix}`);
+      logger.info(`降噪: arnndn 神经网络模型 (mix=${mix})`, taskId);
+    } else {
+      // 找不到模型或路径不安全时退回频域降噪，保证仍有降噪效果
+      filters.push('afftdn=nf=-25');
+      logger.info('降噪: 未使用 rnnoise 模型，回退到 afftdn 频域降噪', taskId);
+    }
+  }
+
+  filters.push(`lowpass=f=${lowpass}`);
+  // loudnorm(EBU R128) 替代 dynaudnorm，避免安静段底噪被放大
+  filters.push('loudnorm=I=-16:TP=-1.5:LRA=11');
+
+  return filters;
+};
+
 const transcode = (inputPath, outputDir, taskId = null) => {
   return new Promise(async (resolve, reject) => {
     const ffmpegPath = config.tools.ffmpegPath;
@@ -54,17 +100,15 @@ const transcode = (inputPath, outputDir, taskId = null) => {
       totalDuration = Number(info.duration) || 0;
     } catch (_) { /* ignore — progress will just not be reported */ }
 
+    const audioFilters = buildAudioFilters(taskId);
+
     ffmpeg(safeInputPath)
       .noVideo()
       .audioCodec('libmp3lame')
       .audioFrequency(44100)
       .audioChannels(1)
       .audioBitrate(128)
-      .audioFilters([
-        'highpass=f=200',
-        'lowpass=f=8000',
-        'dynaudnorm'
-      ])
+      .audioFilters(audioFilters)
       .on('start', (commandLine) => {
         logger.debug(`ffmpeg命令: ${commandLine}`, taskId);
       })

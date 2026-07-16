@@ -652,6 +652,16 @@ body {
   opacity: 0.5;
 }
 
+.step-option.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: #f9fafb;
+}
+
+.step-option.disabled:hover {
+  background: #f9fafb;
+}
+
 /* 工作流类型选择器 */
 .workflow-type-options {
   display: flex;

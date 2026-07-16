@@ -9,7 +9,8 @@ const SCALAR_SETTING_KEYS = [
   'MODEL_C_PROVIDER', 'MODEL_C_NAME', 'MODEL_C_BASE_URL',
   'ALIYUN_API_KEY', 'ALIYUN_BASE_URL',
   'SRT_SEGMENT_MINUTES', 'SRT_OVERLAP_MINUTES',
-  'AI_TEMPERATURE', 'AI_TOP_P', 'AI_MAX_TOKENS', 'AI_RETRY_COUNT', 'AI_RETRY_DELAY', 'AI_SUMMARY_CONCURRENCY'
+  'AI_TEMPERATURE', 'AI_TOP_P', 'AI_MAX_TOKENS', 'AI_RETRY_COUNT', 'AI_RETRY_DELAY', 'AI_SUMMARY_CONCURRENCY',
+  'AUDIO_DENOISE_ENABLED', 'AUDIO_DENOISE_MIX', 'AUDIO_HIGHPASS', 'AUDIO_LOWPASS', 'RNNOISE_MODEL_PATH'
 ];
 
 const SECRET_KEYS = new Set(['TENCENT_SECRET_KEY', 'ALIYUN_API_KEY', 'SETTINGS_ACCESS_PASSWORD']);
@@ -39,47 +40,48 @@ let browserTargetId = null;
 let browserParent = null;
 const TOOL_PATH_INPUT_IDS = ['FFMPEG_PATH', 'YTDLP_PATH'];
 
-// 各模型源的折叠状态（按 sourceId 记忆，持久化到 localStorage）
-const COLLAPSED_SOURCES_KEY = 'liveflow_collapsed_sources';
+// 模型源默认折叠；只记忆用户主动展开过的源（按 sourceId 持久化到 localStorage）
+const EXPANDED_SOURCES_KEY = 'liveflow_expanded_sources';
 
-function loadCollapsedSources() {
+function loadExpandedSources() {
   try {
-    const raw = localStorage.getItem(COLLAPSED_SOURCES_KEY);
+    const raw = localStorage.getItem(EXPANDED_SOURCES_KEY);
     const arr = raw ? JSON.parse(raw) : [];
     if (Array.isArray(arr)) return new Set(arr.map(String));
   } catch (_) { /* ignore */ }
   return new Set();
 }
 
-const collapsedSources = loadCollapsedSources();
+const expandedSources = loadExpandedSources();
 
-function saveCollapsedSources() {
+function saveExpandedSources() {
   try {
-    localStorage.setItem(COLLAPSED_SOURCES_KEY, JSON.stringify([...collapsedSources]));
+    localStorage.setItem(EXPANDED_SOURCES_KEY, JSON.stringify([...expandedSources]));
   } catch (_) { /* ignore */ }
 }
 
+// 未被记录为展开的模型源一律默认折叠
 function isSourceCollapsed(sourceId) {
-  return collapsedSources.has(String(sourceId));
+  return !expandedSources.has(String(sourceId));
 }
 
 function toggleSourceCollapse(sourceId) {
   const id = String(sourceId);
-  if (collapsedSources.has(id)) {
-    collapsedSources.delete(id);
+  if (expandedSources.has(id)) {
+    expandedSources.delete(id);
   } else {
-    collapsedSources.add(id);
+    expandedSources.add(id);
   }
-  saveCollapsedSources();
+  saveExpandedSources();
   renderModelSources();
 }
 
 function setAllSourcesCollapsed(collapsed) {
-  collapsedSources.clear();
-  if (collapsed) {
-    state.modelSources.forEach((source) => collapsedSources.add(String(source.id)));
+  expandedSources.clear();
+  if (!collapsed) {
+    state.modelSources.forEach((source) => expandedSources.add(String(source.id)));
   }
-  saveCollapsedSources();
+  saveExpandedSources();
   renderModelSources();
 }
 
@@ -488,12 +490,16 @@ function renderModelSources() {
 }
 
 function addModelSource() {
-  state.modelSources.push(ensureSourceShape({
+  const source = ensureSourceShape({
     id: genId('source'),
     protocol: 'openai-compatible',
     baseUrl: defaultBaseUrl('openai-compatible'),
     models: []
-  }));
+  });
+  state.modelSources.push(source);
+  // 新增的模型源默认展开，方便立即填写
+  expandedSources.add(String(source.id));
+  saveExpandedSources();
   renderModelSources();
 }
 

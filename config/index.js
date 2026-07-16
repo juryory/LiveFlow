@@ -72,5 +72,22 @@ module.exports = {
       ffmpegPath: s.get('FFMPEG_PATH', ''),
       ytdlpPath: s.get('YTDLP_PATH', '')
     };
+  },
+
+  // 音频降噪配置
+  get audio() {
+    const modelPath = s.get('RNNOISE_MODEL_PATH', '')
+      || path.join(__dirname, '..', 'assets', 'rnnoise', 'sh.rnnn');
+    // mix: -1~1，1=完全降噪，越低保留越多原始声音（更自然）
+    let mix = parseFloat(s.get('AUDIO_DENOISE_MIX', 0.85));
+    if (!Number.isFinite(mix)) mix = 0.85;
+    mix = Math.max(-1, Math.min(1, mix));
+    return {
+      denoiseEnabled: s.get('AUDIO_DENOISE_ENABLED', 'true') !== 'false',
+      rnnoiseModelPath: modelPath,
+      denoiseMix: mix,
+      highpass: parseInt(s.get('AUDIO_HIGHPASS', 120)),
+      lowpass: parseInt(s.get('AUDIO_LOWPASS', 13000))
+    };
   }
 };

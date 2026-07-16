@@ -44,6 +44,18 @@ const buildCoverPromptFromArticle = (articlePath) => {
   return buildCoverPrompt(article);
 };
 
+// 生图文章直接出图：生图文章本身就是喂给图像模型的“文字蓝图”，
+// 出图时在最前面追加固定提示词前缀（图片比例 9:21，红白配色）。
+const IMAGE_ARTICLE_PROMPT_PREFIX = '图片比例9:21，红白配色';
+
+const buildImageArticlePrompt = (imageArticle) => {
+  const content = String(imageArticle || '').trim();
+  if (!content) {
+    throw new Error('生图文章内容为空，无法出图');
+  }
+  return `${IMAGE_ARTICLE_PROMPT_PREFIX}\n\n${content}`;
+};
+
 const generateCover = async (articlePath, outputDir, taskId = null) => {
   logger.step('生成配图', 'start', taskId);
   ensureDir(outputDir);
@@ -93,6 +105,31 @@ const generateCoverFromArticle = async (articlePath, outputPath, taskId = null) 
   throw new Error('生成配图失败');
 };
 
+const generateCoverFromImageArticle = async (imageArticlePath, outputPath, taskId = null) => {
+  if (!fs.existsSync(imageArticlePath)) {
+    throw new Error(`找不到生图文章文件: ${imageArticlePath}`);
+  }
+
+  const prompt = buildImageArticlePrompt(fs.readFileSync(imageArticlePath, 'utf8'));
+  let attempts = 0;
+
+  while (attempts < config.ai.retryCount) {
+    attempts += 1;
+    try {
+      return await generateSingleCover(prompt, outputPath, taskId);
+    } catch (err) {
+      if (attempts >= config.ai.retryCount) {
+        logger.error(`生成生图文章配图失败: ${err.message}`, taskId);
+        throw err;
+      }
+      logger.warn(`第 ${attempts} 次重试生成生图文章配图`, taskId);
+      await sleep(config.ai.retryDelay * attempts);
+    }
+  }
+
+  throw new Error('生成生图文章配图失败');
+};
+
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.length < 2) {
@@ -127,8 +164,11 @@ if (require.main === module) {
 module.exports = {
   buildCoverPrompt,
   buildCoverPromptFromArticle,
+  buildImageArticlePrompt,
   generateCover,
   generateCoverFromArticle,
+  generateCoverFromImageArticle,
   generateSingleCover,
-  downloadImage
+  downloadImage,
+  IMAGE_ARTICLE_PROMPT_PREFIX
 };

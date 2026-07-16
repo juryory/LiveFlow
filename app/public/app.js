@@ -36,7 +36,8 @@ const OPTIONAL_STEPS = [
   { key: 'image_article', name: '生成生图文章 ⭐' },
   { key: 'article', name: '生成公众号文章1' },
   { key: 'article2', name: '生成公众号文章2' },
-  { key: 'cover', name: '生成配图 (需要公众号文章2)' },
+  { key: 'cover', name: '生成配图 (需要公众号文章2)', requires: 'article2' },
+  { key: 'image_cover', name: '生图文章配图 (9:21红白·需生图文章)', requires: 'image_article' },
   { key: 'timeline', name: '生成时间轴', skipKeys: ['timeline_parts', 'timeline_merge'] },
   { key: 'clips', name: '短视频打点', skipKeys: ['clips_parts', 'clips_merge'] },
   { key: 'short_subtitle', name: '短视频逐字稿 (≤16字/行)' }
@@ -67,7 +68,7 @@ function saveRememberedSteps(keys) {
 const SHORT_VIDEO_SKIP_STEPS = [
   'split_srt', 'merge_srt', 'summary_parts', 'full_transcript', 'summary_merge',
   'clips_parts', 'timeline_parts', 'clips_merge', 'timeline_merge',
-  'article', 'article2', 'image_article', 'cover'
+  'article', 'article2', 'image_article', 'cover', 'image_cover'
 ];
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -400,14 +401,35 @@ function showStepModal(context) {
     <div class="step-options">
       ${OPTIONAL_STEPS.map((step) => `
         <label class="step-option">
-          <input type="checkbox" class="step-checkbox" data-key="${step.key}" ${remembered.has(step.key) ? 'checked' : ''}>
+          <input type="checkbox" class="step-checkbox" data-key="${step.key}" ${remembered.has(step.key) ? 'checked' : ''} onchange="syncStepDependencies()">
           <span>${step.name}</span>
         </label>
       `).join('')}
     </div>
   `;
 
+  syncStepDependencies();
   stepModal.classList.add('active');
+}
+
+// 前置步骤未勾选时，禁用并取消勾选依赖它的步骤（如 生成配图←公众号文章2、生图文章配图←生图文章）
+function syncStepDependencies() {
+  const boxes = document.querySelectorAll('#step-modal-body .step-checkbox');
+  const byKey = {};
+  boxes.forEach((cb) => { byKey[cb.dataset.key] = cb; });
+
+  // OPTIONAL_STEPS 中前置步骤排在依赖步骤之前，单次正向遍历即可
+  OPTIONAL_STEPS.forEach((step) => {
+    if (!step.requires) return;
+    const cb = byKey[step.key];
+    if (!cb) return;
+    const req = byKey[step.requires];
+    const satisfied = Boolean(req && req.checked && !req.disabled);
+    cb.disabled = !satisfied;
+    if (!satisfied) cb.checked = false;
+    const label = cb.closest('.step-option');
+    if (label) label.classList.toggle('disabled', !satisfied);
+  });
 }
 
 async function confirmStepModal() {

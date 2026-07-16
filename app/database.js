@@ -26,7 +26,8 @@ const WORKFLOW_STEP_KEYS = [
   'article',
   'article2',
   'image_article',
-  'cover'
+  'cover',
+  'image_cover'
 ];
 
 const LEGACY_STEP_KEYS_TO_DROP = ['clips', 'timeline'];
@@ -157,6 +158,7 @@ function stepKeyFromRecord(step) {
     ['article', ['article']],
     ['article2', ['article2']],
     ['image_article', ['imagearticle']],
+    ['image_cover', ['image_cover', 'imagecover', '生图文章配图']],
     ['cover', ['cover']],
     ['clips_parts', ['clips_parts']],
     ['clips_merge', ['clips_merge', 'mergeclips']],

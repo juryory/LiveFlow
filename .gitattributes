@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# rnnoise 降噪模型，按二进制处理，避免换行符转换
+*.rnnn binary

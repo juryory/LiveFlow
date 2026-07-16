@@ -193,6 +193,43 @@
     </section>
 
     <section class="settings-section">
+      <h2>音频降噪</h2>
+      <p class="section-desc">转码阶段的音频处理链：高通去低频轰鸣 → 神经网络降噪(arnndn) → 低通去高频嘶声 → 响度归一化。降噪可兼顾语音识别与人耳收听。</p>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="AUDIO_DENOISE_ENABLED">神经网络降噪</label>
+          <select id="AUDIO_DENOISE_ENABLED">
+            <option value="true">开启（推荐）</option>
+            <option value="false">关闭</option>
+          </select>
+          <p class="hint">关闭后仅保留高通/低通/响度归一化，不做降噪。</p>
+        </div>
+        <div class="form-group">
+          <label for="AUDIO_DENOISE_MIX">降噪强度 (mix)</label>
+          <input type="number" id="AUDIO_DENOISE_MIX" step="0.05" min="-1" max="1" placeholder="0.85">
+          <p class="hint">范围 -1~1。越接近 1 越干净，越低保留越多原声更自然，默认 0.85。</p>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="AUDIO_HIGHPASS">高通截止频率 Hz</label>
+          <input type="number" id="AUDIO_HIGHPASS" min="0" max="2000" placeholder="120">
+          <p class="hint">低于该频率的轰鸣/直流被滤除，默认 120。</p>
+        </div>
+        <div class="form-group">
+          <label for="AUDIO_LOWPASS">低通截止频率 Hz</label>
+          <input type="number" id="AUDIO_LOWPASS" min="2000" max="22000" placeholder="13000">
+          <p class="hint">高于该频率的嘶声被滤除，太低人声会发闷，默认 13000。</p>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="RNNOISE_MODEL_PATH">rnnoise 模型路径（高级，可留空）</label>
+        <input type="text" id="RNNOISE_MODEL_PATH" placeholder="留空使用内置模型 assets/rnnoise/sh.rnnn">
+        <p class="hint">仅在需要替换降噪模型时填写。跨盘符的绝对路径可能无法使用，此时会自动回退到 afftdn 频域降噪。</p>
+      </div>
+    </section>
+
+    <section class="settings-section">
       <div class="sources-toolbar">
         <div>
           <h2>模型源</h2>

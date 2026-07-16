@@ -50,7 +50,8 @@ const WORKFLOW_STEPS = [
   { key: 'article', order: 13, name: '生成公众号文章1', taskKey: 'article' },
   { key: 'article2', order: 14, name: '生成公众号文章2', taskKey: 'article2' },
   { key: 'image_article', order: 15, name: '生成生图文章', taskKey: 'imageArticle' },
-  { key: 'cover', order: 16, name: '生成配图', taskKey: 'cover' }
+  { key: 'cover', order: 16, name: '生成配图', taskKey: 'cover' },
+  { key: 'image_cover', order: 17, name: '生成生图文章配图', taskKey: 'cover' }
 ];
 
 const STEP_KEY_MAP = new Map(WORKFLOW_STEPS.map((step) => [step.key, step]));
@@ -169,6 +170,7 @@ class Workflow {
     this.article2HtmlPath = path.join(this.workDir, `${this.videoName}-公众号文章2.html`);
     this.imageArticlePath = path.join(this.workDir, `${this.videoName}-生图文章.md`);
     this.coverPath = path.join(this.workDir, `${this.videoName}-公众号配图.jpg`);
+    this.imageCoverPath = path.join(this.workDir, `${this.videoName}-生图文章配图.jpg`);
     this.timelineDir = path.join(this.workDir, '分段时间轴');
     this.timelinePath = path.join(this.workDir, `${this.videoName}-时间轴.md`);
     this.clipsDir = path.join(this.workDir, '分段短视频打点');
@@ -297,6 +299,12 @@ class Workflow {
       this.coverPath = rows.get('cover').output_path;
     } else if (fileExists(artifactState.coverPath)) {
       this.coverPath = artifactState.coverPath;
+    }
+
+    if (fileExists(rows.get('image_cover')?.output_path)) {
+      this.imageCoverPath = rows.get('image_cover').output_path;
+    } else if (fileExists(artifactState.imageCoverPath)) {
+      this.imageCoverPath = artifactState.imageCoverPath;
     }
 
     if (dirExists(rows.get('timeline_parts')?.output_path)) {
@@ -448,6 +456,8 @@ class Workflow {
         return [this.imageArticlePath];
       case 'cover':
         return [this.coverPath];
+      case 'image_cover':
+        return [this.imageCoverPath];
       case 'timeline_parts':
         return [this.timelineDir];
       case 'timeline_merge':
@@ -519,6 +529,8 @@ class Workflow {
         return [{ label: '合并总结文件', type: 'file', value: this.mergedSummaryPath }];
       case 'cover':
         return [{ label: '公众号文章2', type: 'file', value: this.article2Path }];
+      case 'image_cover':
+        return [{ label: '生图文章', type: 'file', value: this.imageArticlePath }];
       case 'timeline_parts':
       case 'clips_parts':
         return [
@@ -562,6 +574,8 @@ class Workflow {
         return [this.imageArticlePath];
       case 'cover':
         return [this.coverPath];
+      case 'image_cover':
+        return [this.imageCoverPath];
       case 'timeline_parts':
         return [this.timelineDir];
       case 'timeline_merge':
@@ -613,6 +627,7 @@ class Workflow {
       article2HtmlPath: fileExists(this.article2HtmlPath) ? this.article2HtmlPath : null,
       imageArticlePath: fileExists(this.imageArticlePath) ? this.imageArticlePath : null,
       coverPath: fileExists(this.coverPath) ? this.coverPath : null,
+      imageCoverPath: fileExists(this.imageCoverPath) ? this.imageCoverPath : null,
       timelineDir: dirExists(this.timelineDir) ? this.timelineDir : null,
       timelinePath: fileExists(this.timelinePath) ? this.timelinePath : null,
       clipsDir: dirExists(this.clipsDir) ? this.clipsDir : null,
@@ -783,6 +798,17 @@ class Workflow {
         return {
           outputPath: this.coverPath,
           outputPaths: [this.coverPath]
+        };
+      }
+      case 'image_cover': {
+        if (!fileExists(this.imageArticlePath)) {
+          throw new Error('缺少生图文章文件，无法生成生图文章配图');
+        }
+        await genCover.generateCoverFromImageArticle(this.imageArticlePath, this.imageCoverPath, this.taskId);
+        await this.uploadOutputToCos(this.imageCoverPath, stepKey);
+        return {
+          outputPath: this.imageCoverPath,
+          outputPaths: [this.imageCoverPath]
         };
       }
       case 'timeline_parts':
