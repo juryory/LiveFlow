@@ -35,55 +35,18 @@ const toFilterModelPath = (absPath) => {
   }
 };
 
-// 构建音频滤波器链：高通去低频轰鸣 -> (降噪/放大可调顺序) -> 低通去高频嘶声
-// options.denoise: true/false 为本次运行显式覆盖，undefined 表示沿用全局设置
-// audioCfg.normalizeFirst: true 表示“先放大(响度归一化)再降噪”，默认 false（先降噪后放大，推荐）
-const buildAudioFilters = (taskId = null, options = {}) => {
+// 转码阶段只做轻量、快速的处理（不降噪）：高通去低频轰鸣 -> 低通去高频嘶声 -> 响度归一化。
+// 降噪已拆分为独立的 denoise_audio 步骤，与后续 AI 步骤并行执行，见 denoiseAudioFile。
+const buildBaseFilters = () => {
   const audioCfg = config.audio || {};
   const highpass = Number.isFinite(audioCfg.highpass) ? audioCfg.highpass : 120;
   const lowpass = Number.isFinite(audioCfg.lowpass) ? audioCfg.lowpass : 13000;
-  const normalizeFirst = audioCfg.normalizeFirst === true;
-
-  const denoiseOn = typeof options.denoise === 'boolean'
-    ? options.denoise
-    : (audioCfg.denoiseEnabled !== false);
-
-  // 降噪子链（可能为空）
-  const denoiseChain = [];
-  if (denoiseOn) {
-    const modelPath = audioCfg.rnnoiseModelPath;
-    const filterModelPath = modelPath && fs.existsSync(modelPath) ? toFilterModelPath(modelPath) : null;
-    if (filterModelPath) {
-      const mix = Number.isFinite(audioCfg.denoiseMix) ? audioCfg.denoiseMix : 0.85;
-      // RNNoise/arnndn 的模型是按 48kHz 标定的，必须先重采样到 48k 才能真正生效，
-      // 否则频段分析错位、降噪几乎无效。输出也统一按 48kHz，避免再降回 44.1k 掉质量。
-      denoiseChain.push('aresample=48000');
-      // arnndn：基于 RNN 的神经网络降噪，mix 保留部分原声让人声更自然
-      denoiseChain.push(`arnndn=m=${filterModelPath}:mix=${mix}`);
-      logger.info(`降噪: arnndn 神经网络模型 (mix=${mix}, 48kHz)`, taskId);
-    } else {
-      // 找不到模型或路径不安全时退回频域降噪，保证仍有降噪效果
-      denoiseChain.push('afftdn=nf=-25');
-      logger.info('降噪: 未使用 rnnoise 模型，回退到 afftdn 频域降噪', taskId);
-    }
-  } else {
-    logger.info('降噪: 本次已关闭，仅做高通/低通/响度归一化', taskId);
-  }
-
-  // loudnorm(EBU R128) 替代 dynaudnorm，避免安静段底噪被放大
-  const loudnorm = 'loudnorm=I=-16:TP=-1.5:LRA=11';
-
-  const filters = [`highpass=f=${highpass}`];
-  if (normalizeFirst) {
-    // 先放大再降噪：highpass -> loudnorm -> 降噪 -> lowpass
-    filters.push(loudnorm, ...denoiseChain, `lowpass=f=${lowpass}`);
-    logger.info('音频链顺序: 先放大(loudnorm)后降噪', taskId);
-  } else {
-    // 先降噪后放大（推荐）：highpass -> 降噪 -> lowpass -> loudnorm
-    filters.push(...denoiseChain, `lowpass=f=${lowpass}`, loudnorm);
-  }
-
-  return filters;
+  return [
+    `highpass=f=${highpass}`,
+    `lowpass=f=${lowpass}`,
+    // loudnorm(EBU R128) 替代 dynaudnorm，避免安静段底噪被放大
+    'loudnorm=I=-16:TP=-1.5:LRA=11'
+  ];
 };
 
 const execFileAsync = (bin, args, label, timeout = 600000) => new Promise((resolve, reject) => {
@@ -158,7 +121,64 @@ const runDeepFilterDenoise = async (inputPath, outputPath, workDir, taskId) => {
   }
 };
 
-const transcode = (inputPath, outputDir, taskId = null, options = {}) => {
+// 用单趟 ffmpeg 滤波器对已转码音频做降噪，输出 mp3。
+const denoiseViaFfmpeg = (inputPath, outputPath, filterExpr) => {
+  const ffmpegBin = config.tools.ffmpegPath || 'ffmpeg';
+  return execFileAsync(ffmpegBin, [
+    '-y', '-i', inputPath, '-vn',
+    '-af', filterExpr,
+    '-ar', '48000', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', outputPath
+  ], 'ffmpeg 降噪');
+};
+
+// 对已转码的原声音频做降噪，输出到 outputPath。逐级降级：
+// DeepFilterNet -> RNNoise(arnndn) -> afftdn 频域降噪 -> 不降噪。
+// 返回 { ok, engine }；ok=false 表示所有引擎均失败、未产出降噪文件（不抛异常）。
+const denoiseAudioFile = async (inputPath, outputPath, taskId = null) => {
+  const audioCfg = config.audio || {};
+  const workDir = path.dirname(path.resolve(outputPath));
+
+  // 1) DeepFilterNet（仅当选择该引擎且配置了可执行文件）
+  if (audioCfg.denoiseEngine === 'deepfilter' && audioCfg.deepfilterBin) {
+    try {
+      await runDeepFilterDenoise(inputPath, outputPath, workDir, taskId);
+      return { ok: true, engine: 'deepfilter' };
+    } catch (err) {
+      logger.warn(`降噪: DeepFilterNet 失败，降级到 RNNoise: ${err.message}`, taskId);
+    }
+  }
+
+  // 2) RNNoise(arnndn)
+  const modelPath = audioCfg.rnnoiseModelPath;
+  const filterModelPath = modelPath && fs.existsSync(modelPath) ? toFilterModelPath(modelPath) : null;
+  if (filterModelPath) {
+    try {
+      const mix = Number.isFinite(audioCfg.denoiseMix) ? audioCfg.denoiseMix : 0.85;
+      // RNNoise 模型按 48kHz 标定，先重采样再降噪
+      await denoiseViaFfmpeg(inputPath, outputPath, `aresample=48000,arnndn=m=${filterModelPath}:mix=${mix}`);
+      logger.success(`降噪: RNNoise(arnndn) 完成 (mix=${mix})`, taskId);
+      return { ok: true, engine: 'rnnoise' };
+    } catch (err) {
+      logger.warn(`降噪: RNNoise 失败，降级到 afftdn: ${err.message}`, taskId);
+    }
+  } else {
+    logger.warn('降噪: 未找到可用的 rnnoise 模型，降级到 afftdn', taskId);
+  }
+
+  // 3) afftdn 频域降噪兜底（不依赖任何模型文件）
+  try {
+    await denoiseViaFfmpeg(inputPath, outputPath, 'afftdn=nf=-25');
+    logger.success('降噪: afftdn 频域降噪完成（兜底）', taskId);
+    return { ok: true, engine: 'afftdn' };
+  } catch (err) {
+    logger.warn(`降噪: afftdn 也失败，本次不产出降噪音频（原声不受影响）: ${err.message}`, taskId);
+  }
+
+  // 4) 全部失败：不降噪
+  return { ok: false, engine: null };
+};
+
+const transcode = (inputPath, outputDir, taskId = null) => {
   return new Promise(async (resolve, reject) => {
     const ffmpegPath = config.tools.ffmpegPath;
     if (ffmpegPath) {
@@ -193,27 +213,7 @@ const transcode = (inputPath, outputDir, taskId = null, options = {}) => {
       totalDuration = Number(info.duration) || 0;
     } catch (_) { /* ignore — progress will just not be reported */ }
 
-    // 降噪引擎为 DeepFilterNet 且本次需要降噪时，优先走 DFN；失败则回退到内置降噪单趟流程
-    const audioCfg = config.audio || {};
-    const denoiseWanted = typeof options.denoise === 'boolean'
-      ? options.denoise
-      : (audioCfg.denoiseEnabled !== false);
-    if (denoiseWanted && audioCfg.denoiseEngine === 'deepfilter' && audioCfg.deepfilterBin) {
-      try {
-        await runDeepFilterDenoise(safeInputPath, outputPath, resolvedOutputDir, taskId);
-        if (fs.existsSync(safeInputPath)) {
-          fs.unlinkSync(safeInputPath);
-        }
-        logger.step('转码', 'complete', taskId);
-        logger.success(`转码完成: ${outputPath}`, taskId);
-        resolve(outputPath);
-        return;
-      } catch (err) {
-        logger.warn(`DeepFilterNet 降噪失败，回退到内置降噪: ${err.message}`, taskId);
-      }
-    }
-
-    const audioFilters = buildAudioFilters(taskId, options);
+    const audioFilters = buildBaseFilters();
 
     ffmpeg(safeInputPath)
       .noVideo()
@@ -325,6 +325,7 @@ if (require.main === module) {
 
 module.exports = {
   transcode,
+  denoiseAudioFile,
   getMediaInfo,
   checkFfmpeg
 };

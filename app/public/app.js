@@ -40,7 +40,8 @@ const OPTIONAL_STEPS = [
   { key: 'image_cover', name: '生图文章配图 (9:21红白·需生图文章)', requires: 'image_article' },
   { key: 'timeline', name: '生成时间轴', skipKeys: ['timeline_parts', 'timeline_merge'] },
   { key: 'clips', name: '短视频打点', skipKeys: ['clips_parts', 'clips_merge'] },
-  { key: 'short_subtitle', name: '短视频逐字稿 (≤16字/行)' }
+  { key: 'short_subtitle', name: '短视频逐字稿 (≤16字/行)' },
+  { key: 'denoise_audio', name: '音频降噪 (给人听，较慢，与后续步骤并行)' }
 ];
 
 // 记忆上一次的步骤选择；首次默认全部勾选（含生图文章）
@@ -64,27 +65,11 @@ function saveRememberedSteps(keys) {
   } catch (_) { /* ignore */ }
 }
 
-// 记忆音频降噪开关（默认开启）；仅做短视频打点等场景可关闭以提速
-const DENOISE_STORAGE_KEY = 'liveflow_denoise';
-
-function getRememberedDenoise() {
-  try {
-    if (localStorage.getItem(DENOISE_STORAGE_KEY) === 'false') return false;
-  } catch (_) { /* ignore */ }
-  return true;
-}
-
-function saveRememberedDenoise(enabled) {
-  try {
-    localStorage.setItem(DENOISE_STORAGE_KEY, enabled ? 'true' : 'false');
-  } catch (_) { /* ignore */ }
-}
-
-// 短视频工作流：只跑 转码 → 上传COS → ASR → 短视频逐字稿，其它全部跳过
+// 短视频工作流：只跑 转码 → 上传COS → ASR → 短视频逐字稿，其它全部跳过（含音频降噪）
 const SHORT_VIDEO_SKIP_STEPS = [
   'split_srt', 'merge_srt', 'summary_parts', 'full_transcript', 'summary_merge',
   'clips_parts', 'timeline_parts', 'clips_merge', 'timeline_merge',
-  'article', 'article2', 'image_article', 'cover', 'image_cover'
+  'article', 'article2', 'image_article', 'denoise_audio', 'cover', 'image_cover'
 ];
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -312,7 +297,7 @@ async function maybeStartLive(placeholderId) {
     await requestJson(`${API_BASE}/tasks/${entry.taskId}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skipSteps: entry.skipSteps, denoise: entry.denoise })
+      body: JSON.stringify({ skipSteps: entry.skipSteps })
     });
     showNotification('\u76f4\u64ad\u5de5\u4f5c\u6d41\u5df2\u542f\u52a8', 'success');
     await loadTasks();
@@ -392,7 +377,7 @@ async function startShortVideoWorkflow(taskId) {
     await requestJson(`${API_BASE}/tasks/${taskId}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skipSteps: SHORT_VIDEO_SKIP_STEPS, denoise: false })
+      body: JSON.stringify({ skipSteps: SHORT_VIDEO_SKIP_STEPS })
     });
     showNotification('短视频工作流已启动', 'success');
     await loadTasks();
@@ -421,13 +406,6 @@ function showStepModal(context) {
           <span>${step.name}</span>
         </label>
       `).join('')}
-    </div>
-    <p class="step-modal-hint" style="margin-top:16px">音频处理：</p>
-    <div class="step-options">
-      <label class="step-option">
-        <input type="checkbox" id="denoise-checkbox" ${getRememberedDenoise() ? 'checked' : ''}>
-        <span>音频降噪（arnndn 神经网络，较慢；仅做短视频打点等无需净化音质时可关闭以提速）</span>
-      </label>
     </div>
   `;
 
@@ -464,9 +442,6 @@ async function confirmStepModal() {
   saveRememberedSteps(checkedKeys);
   const skipSteps = OPTIONAL_STEPS.flatMap((s) => (checkedKeys.has(s.key) ? [] : (s.skipKeys || [s.key])));
 
-  const denoise = Boolean(document.getElementById('denoise-checkbox')?.checked);
-  saveRememberedDenoise(denoise);
-
   stepModalContext = null;
   stepModal.classList.remove('active');
 
@@ -475,7 +450,6 @@ async function confirmStepModal() {
     const entry = liveUploadState.get(context.placeholderId);
     if (entry && !entry.cancelled) {
       entry.skipSteps = skipSteps;
-      entry.denoise = denoise;
       if (entry.taskId) {
         maybeStartLive(context.placeholderId);
       } else {
@@ -491,7 +465,7 @@ async function confirmStepModal() {
     await requestJson(`${API_BASE}/tasks/${taskId}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skipSteps, denoise })
+      body: JSON.stringify({ skipSteps })
     });
     showNotification('\u5de5\u4f5c\u6d41\u5df2\u542f\u52a8', 'success');
     await loadTasks();

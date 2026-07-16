@@ -50,8 +50,9 @@ const WORKFLOW_STEPS = [
   { key: 'article', order: 13, name: '生成公众号文章1', taskKey: 'article' },
   { key: 'article2', order: 14, name: '生成公众号文章2', taskKey: 'article2' },
   { key: 'image_article', order: 15, name: '生成生图文章', taskKey: 'imageArticle' },
-  { key: 'cover', order: 16, name: '生成配图', taskKey: 'cover' },
-  { key: 'image_cover', order: 17, name: '生成生图文章配图', taskKey: 'cover' }
+  { key: 'denoise_audio', order: 16, name: '音频降噪', soft: true },
+  { key: 'cover', order: 17, name: '生成配图', taskKey: 'cover' },
+  { key: 'image_cover', order: 18, name: '生成生图文章配图', taskKey: 'cover' }
 ];
 
 const STEP_KEY_MAP = new Map(WORKFLOW_STEPS.map((step) => [step.key, step]));
@@ -59,7 +60,7 @@ const PARALLEL_STEP_GROUPS = [
   ['split_srt', 'short_subtitle'],
   ['merge_srt', 'summary_parts', 'full_transcript'],
   ['summary_merge', 'clips_parts', 'timeline_parts'],
-  ['clips_merge', 'timeline_merge', 'article', 'article2', 'image_article']
+  ['clips_merge', 'timeline_merge', 'article', 'article2', 'image_article', 'denoise_audio']
 ];
 const PARALLEL_STEP_GROUP_MAP = new Map(
   PARALLEL_STEP_GROUPS.flatMap((group) => group.map((key) => [key, group]))
@@ -141,8 +142,6 @@ class Workflow {
     this.endAtStep = options.endAtStep || null;
     this.forceSteps = Array.from(new Set(Array.isArray(options.forceSteps) ? options.forceSteps : []));
     this.skipSteps = new Set(Array.isArray(options.skipSteps) ? options.skipSteps : []);
-    // 本次运行是否降噪：true/false 为显式覆盖，undefined 表示沿用全局设置
-    this.denoise = typeof options.denoise === 'boolean' ? options.denoise : undefined;
     this.runtimeStepMeta = {};
     this.uploadedOutputs = {};
     this.lastExecutedStep = null;
@@ -171,6 +170,7 @@ class Workflow {
     this.article2Path = path.join(this.workDir, `${this.videoName}-公众号文章2.md`);
     this.article2HtmlPath = path.join(this.workDir, `${this.videoName}-公众号文章2.html`);
     this.imageArticlePath = path.join(this.workDir, `${this.videoName}-生图文章.md`);
+    this.denoiseAudioPath = path.join(this.workDir, `${this.videoName}-降噪.mp3`);
     this.coverPath = path.join(this.workDir, `${this.videoName}-公众号配图.jpg`);
     this.imageCoverPath = path.join(this.workDir, `${this.videoName}-生图文章配图.jpg`);
     this.timelineDir = path.join(this.workDir, '分段时间轴');
@@ -202,11 +202,6 @@ class Workflow {
     this.stateCache = manifest;
     this.uploadedOutputs = manifest?.artifacts?.cosOutputs || {};
     this.lastExecutedStep = manifest?.lastExecutedStep || null;
-
-    // 未显式指定本次降噪选择时，沿用上次运行持久化的选择
-    if (this.denoise === undefined && typeof manifest?.denoise === 'boolean') {
-      this.denoise = manifest.denoise;
-    }
 
     const previousStepMap = new Map(
       Array.isArray(manifest?.steps)
@@ -300,6 +295,12 @@ class Workflow {
       this.imageArticlePath = rows.get('image_article').output_path;
     } else if (fileExists(artifactState.imageArticlePath)) {
       this.imageArticlePath = artifactState.imageArticlePath;
+    }
+
+    if (fileExists(rows.get('denoise_audio')?.output_path)) {
+      this.denoiseAudioPath = rows.get('denoise_audio').output_path;
+    } else if (fileExists(artifactState.denoiseAudioPath)) {
+      this.denoiseAudioPath = artifactState.denoiseAudioPath;
     }
 
     if (fileExists(rows.get('cover')?.output_path)) {
@@ -461,6 +462,8 @@ class Workflow {
         return [this.article2Path, this.article2HtmlPath];
       case 'image_article':
         return [this.imageArticlePath];
+      case 'denoise_audio':
+        return [this.denoiseAudioPath];
       case 'cover':
         return [this.coverPath];
       case 'image_cover':
@@ -534,6 +537,8 @@ class Workflow {
       case 'article2':
       case 'image_article':
         return [{ label: '合并总结文件', type: 'file', value: this.mergedSummaryPath }];
+      case 'denoise_audio':
+        return [{ label: '音频文件', type: 'file', value: this.audioPath }];
       case 'cover':
         return [{ label: '公众号文章2', type: 'file', value: this.article2Path }];
       case 'image_cover':
@@ -579,6 +584,8 @@ class Workflow {
         return [this.article2Path, this.article2HtmlPath].filter(Boolean);
       case 'image_article':
         return [this.imageArticlePath];
+      case 'denoise_audio':
+        return [this.denoiseAudioPath];
       case 'cover':
         return [this.coverPath];
       case 'image_cover':
@@ -633,6 +640,7 @@ class Workflow {
       article2Path: fileExists(this.article2Path) ? this.article2Path : null,
       article2HtmlPath: fileExists(this.article2HtmlPath) ? this.article2HtmlPath : null,
       imageArticlePath: fileExists(this.imageArticlePath) ? this.imageArticlePath : null,
+      denoiseAudioPath: fileExists(this.denoiseAudioPath) ? this.denoiseAudioPath : null,
       coverPath: fileExists(this.coverPath) ? this.coverPath : null,
       imageCoverPath: fileExists(this.imageCoverPath) ? this.imageCoverPath : null,
       timelineDir: dirExists(this.timelineDir) ? this.timelineDir : null,
@@ -679,7 +687,6 @@ class Workflow {
       lastExecutedStep: overrides.lastExecutedStep !== undefined
         ? overrides.lastExecutedStep
         : (this.lastExecutedStep || previous.lastExecutedStep || null),
-      denoise: this.denoise !== undefined ? this.denoise : (typeof previous.denoise === 'boolean' ? previous.denoise : null),
       artifacts: this.buildArtifactsSnapshot(),
       steps
     };
@@ -711,7 +718,7 @@ class Workflow {
   async runStepAction(stepKey) {
     switch (stepKey) {
       case 'transcode':
-        this.audioPath = await transcode.transcode(this.videoPath, this.workDir, this.taskId, { denoise: this.denoise });
+        this.audioPath = await transcode.transcode(this.videoPath, this.workDir, this.taskId);
         return {
           outputPath: this.audioPath,
           outputPaths: [this.audioPath]
@@ -797,6 +804,20 @@ class Workflow {
           outputPath: this.imageArticlePath,
           outputPaths: [this.imageArticlePath]
         };
+      case 'denoise_audio': {
+        // 对原声音频做降噪（DFN→RNNoise→afftdn→无 逐级降级）；产出独立的“降噪”音频供人听
+        const result = await transcode.denoiseAudioFile(this.audioPath, this.denoiseAudioPath, this.taskId);
+        if (result.ok) {
+          await this.uploadOutputToCos(this.denoiseAudioPath, stepKey);
+          return {
+            outputPath: this.denoiseAudioPath,
+            outputPaths: [this.denoiseAudioPath]
+          };
+        }
+        // 所有引擎均失败：软完成，无降噪产物（原声不受影响）
+        logger.warn('音频降噪: 所有引擎均失败，本次不产出降噪音频', this.taskId);
+        return { outputPath: null, outputPaths: [] };
+      }
       case 'cover': {
         if (!fileExists(this.article2Path)) {
           throw new Error('缺少公众号文章2文件，无法生成配图');
@@ -858,7 +879,19 @@ class Workflow {
       throw new Error(`缺少步骤记录: ${step.key}`);
     }
 
-    this.validateStepDependencies(step.key);
+    // 软步骤（如音频降噪）：依赖缺失也不阻断工作流，直接软跳过
+    try {
+      this.validateStepDependencies(step.key);
+    } catch (err) {
+      if (step.soft) {
+        logger.warn(`软步骤「${step.name}」依赖缺失，已跳过: ${err.message}`, this.taskId);
+        stepOps.complete(row.id, null);
+        this.lastExecutedStep = step.key;
+        this.syncState({ status: 'processing', runMode: this.mode, lastExecutedStep: step.key });
+        return { outputPath: null, outputPaths: [], softFailed: true };
+      }
+      throw err;
+    }
 
     const inputPaths = this.getDependencies(step.key)
       .map((item) => item.value)
@@ -901,6 +934,23 @@ class Workflow {
       logger.step(step.name, 'complete', this.taskId);
       return result;
     } catch (err) {
+      // 软步骤失败只告警，不把整个工作流判失败，也不 reject 到并行组
+      if (step.soft) {
+        logger.warn(`软步骤「${step.name}」失败，已忽略（不阻断工作流）: ${err.message}`, this.taskId);
+        stepOps.complete(row.id, null);
+        taskOps.update(this.taskId, {
+          current_step: step.name,
+          progress: calculateProgress(this.taskId)
+        });
+        this.runtimeStepMeta[step.key].outputPaths = [];
+        this.syncState({
+          status: 'processing',
+          runMode: this.mode,
+          lastExecutedStep: step.key
+        });
+        logger.step(step.name, 'complete', this.taskId);
+        return { outputPath: null, outputPaths: [], softFailed: true };
+      }
       stepOps.fail(row.id, err.message);
       taskOps.update(this.taskId, {
         status: 'failed',

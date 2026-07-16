@@ -26,6 +26,7 @@ const WORKFLOW_STEP_KEYS = [
   'article',
   'article2',
   'image_article',
+  'denoise_audio',
   'cover',
   'image_cover'
 ];
@@ -158,6 +159,7 @@ function stepKeyFromRecord(step) {
     ['article', ['article']],
     ['article2', ['article2']],
     ['image_article', ['imagearticle']],
+    ['denoise_audio', ['denoise_audio', 'denoise', '音频降噪', '降噪']],
     ['image_cover', ['image_cover', 'imagecover', '生图文章配图']],
     ['cover', ['cover']],
     ['clips_parts', ['clips_parts']],

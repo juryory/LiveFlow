@@ -84,15 +84,13 @@ module.exports = {
     if (!Number.isFinite(mix)) mix = 0.85;
     mix = Math.max(-1, Math.min(1, mix));
     return {
-      denoiseEnabled: s.get('AUDIO_DENOISE_ENABLED', 'true') !== 'false',
       denoiseEngine: s.get('AUDIO_DENOISE_ENGINE', 'rnnoise'),
       rnnoiseModelPath: modelPath,
       denoiseMix: mix,
       deepfilterBin: s.get('DEEPFILTER_BIN', ''),
       deepfilterAttenLimit: parseInt(s.get('DEEPFILTER_ATTEN_LIMIT', 0)) || 0,
       highpass: parseInt(s.get('AUDIO_HIGHPASS', 120)),
-      lowpass: parseInt(s.get('AUDIO_LOWPASS', 13000)),
-      normalizeFirst: s.get('AUDIO_NORMALIZE_FIRST', 'false') === 'true'
+      lowpass: parseInt(s.get('AUDIO_LOWPASS', 13000))
     };
   }
 };
