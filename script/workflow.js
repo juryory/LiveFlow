@@ -141,6 +141,8 @@ class Workflow {
     this.endAtStep = options.endAtStep || null;
     this.forceSteps = Array.from(new Set(Array.isArray(options.forceSteps) ? options.forceSteps : []));
     this.skipSteps = new Set(Array.isArray(options.skipSteps) ? options.skipSteps : []);
+    // 本次运行是否降噪：true/false 为显式覆盖，undefined 表示沿用全局设置
+    this.denoise = typeof options.denoise === 'boolean' ? options.denoise : undefined;
     this.runtimeStepMeta = {};
     this.uploadedOutputs = {};
     this.lastExecutedStep = null;
@@ -200,6 +202,11 @@ class Workflow {
     this.stateCache = manifest;
     this.uploadedOutputs = manifest?.artifacts?.cosOutputs || {};
     this.lastExecutedStep = manifest?.lastExecutedStep || null;
+
+    // 未显式指定本次降噪选择时，沿用上次运行持久化的选择
+    if (this.denoise === undefined && typeof manifest?.denoise === 'boolean') {
+      this.denoise = manifest.denoise;
+    }
 
     const previousStepMap = new Map(
       Array.isArray(manifest?.steps)
@@ -672,6 +679,7 @@ class Workflow {
       lastExecutedStep: overrides.lastExecutedStep !== undefined
         ? overrides.lastExecutedStep
         : (this.lastExecutedStep || previous.lastExecutedStep || null),
+      denoise: this.denoise !== undefined ? this.denoise : (typeof previous.denoise === 'boolean' ? previous.denoise : null),
       artifacts: this.buildArtifactsSnapshot(),
       steps
     };
@@ -703,7 +711,7 @@ class Workflow {
   async runStepAction(stepKey) {
     switch (stepKey) {
       case 'transcode':
-        this.audioPath = await transcode.transcode(this.videoPath, this.workDir, this.taskId);
+        this.audioPath = await transcode.transcode(this.videoPath, this.workDir, this.taskId, { denoise: this.denoise });
         return {
           outputPath: this.audioPath,
           outputPaths: [this.audioPath]

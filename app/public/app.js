@@ -64,6 +64,22 @@ function saveRememberedSteps(keys) {
   } catch (_) { /* ignore */ }
 }
 
+// 记忆音频降噪开关（默认开启）；仅做短视频打点等场景可关闭以提速
+const DENOISE_STORAGE_KEY = 'liveflow_denoise';
+
+function getRememberedDenoise() {
+  try {
+    if (localStorage.getItem(DENOISE_STORAGE_KEY) === 'false') return false;
+  } catch (_) { /* ignore */ }
+  return true;
+}
+
+function saveRememberedDenoise(enabled) {
+  try {
+    localStorage.setItem(DENOISE_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch (_) { /* ignore */ }
+}
+
 // 短视频工作流：只跑 转码 → 上传COS → ASR → 短视频逐字稿，其它全部跳过
 const SHORT_VIDEO_SKIP_STEPS = [
   'split_srt', 'merge_srt', 'summary_parts', 'full_transcript', 'summary_merge',
@@ -296,7 +312,7 @@ async function maybeStartLive(placeholderId) {
     await requestJson(`${API_BASE}/tasks/${entry.taskId}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skipSteps: entry.skipSteps })
+      body: JSON.stringify({ skipSteps: entry.skipSteps, denoise: entry.denoise })
     });
     showNotification('\u76f4\u64ad\u5de5\u4f5c\u6d41\u5df2\u542f\u52a8', 'success');
     await loadTasks();
@@ -376,7 +392,7 @@ async function startShortVideoWorkflow(taskId) {
     await requestJson(`${API_BASE}/tasks/${taskId}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skipSteps: SHORT_VIDEO_SKIP_STEPS })
+      body: JSON.stringify({ skipSteps: SHORT_VIDEO_SKIP_STEPS, denoise: false })
     });
     showNotification('短视频工作流已启动', 'success');
     await loadTasks();
@@ -405,6 +421,13 @@ function showStepModal(context) {
           <span>${step.name}</span>
         </label>
       `).join('')}
+    </div>
+    <p class="step-modal-hint" style="margin-top:16px">音频处理：</p>
+    <div class="step-options">
+      <label class="step-option">
+        <input type="checkbox" id="denoise-checkbox" ${getRememberedDenoise() ? 'checked' : ''}>
+        <span>音频降噪（arnndn 神经网络，较慢；仅做短视频打点等无需净化音质时可关闭以提速）</span>
+      </label>
     </div>
   `;
 
@@ -441,6 +464,9 @@ async function confirmStepModal() {
   saveRememberedSteps(checkedKeys);
   const skipSteps = OPTIONAL_STEPS.flatMap((s) => (checkedKeys.has(s.key) ? [] : (s.skipKeys || [s.key])));
 
+  const denoise = Boolean(document.getElementById('denoise-checkbox')?.checked);
+  saveRememberedDenoise(denoise);
+
   stepModalContext = null;
   stepModal.classList.remove('active');
 
@@ -449,6 +475,7 @@ async function confirmStepModal() {
     const entry = liveUploadState.get(context.placeholderId);
     if (entry && !entry.cancelled) {
       entry.skipSteps = skipSteps;
+      entry.denoise = denoise;
       if (entry.taskId) {
         maybeStartLive(context.placeholderId);
       } else {
@@ -464,7 +491,7 @@ async function confirmStepModal() {
     await requestJson(`${API_BASE}/tasks/${taskId}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skipSteps })
+      body: JSON.stringify({ skipSteps, denoise })
     });
     showNotification('\u5de5\u4f5c\u6d41\u5df2\u542f\u52a8', 'success');
     await loadTasks();

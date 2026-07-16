@@ -403,6 +403,12 @@ function getTextTimeoutMs() {
   return Math.max(timeout, 120000);
 }
 
+function getImageTimeoutMs() {
+  // 图像生成（尤其是密集的竖版信息图）可能远慢于普通封面，默认放宽到 5 分钟
+  const timeout = Number(config.ai.imageTimeoutMs) || 300000;
+  return Math.max(timeout, 120000);
+}
+
 function normalizeStreamText(content) {
   if (!content) return '';
   if (typeof content === 'string') return content;
@@ -635,7 +641,7 @@ async function invokeImage(rawSource, modelId, prompt) {
       }
     }, {
       headers: { 'Content-Type': 'application/json' },
-      timeout: 120000,
+      timeout: getImageTimeoutMs(),
       ...getAxiosProxyConfig(source)
     });
 
@@ -659,7 +665,7 @@ async function invokeImage(rawSource, modelId, prompt) {
     size: '1024x1024'
   }, {
     headers: getOpenAIHeaders(source),
-    timeout: 120000,
+    timeout: getImageTimeoutMs(),
     ...getAxiosProxyConfig(source)
   });
 

@@ -36,26 +36,36 @@ const toFilterModelPath = (absPath) => {
 };
 
 // 构建音频滤波器链：高通去低频轰鸣 -> 神经网络降噪 -> 低通去高频嘶声 -> 响度归一化
-const buildAudioFilters = (taskId = null) => {
+// options.denoise: true/false 为本次运行显式覆盖，undefined 表示沿用全局设置
+const buildAudioFilters = (taskId = null, options = {}) => {
   const audioCfg = config.audio || {};
   const highpass = Number.isFinite(audioCfg.highpass) ? audioCfg.highpass : 120;
   const lowpass = Number.isFinite(audioCfg.lowpass) ? audioCfg.lowpass : 13000;
 
+  const denoiseOn = typeof options.denoise === 'boolean'
+    ? options.denoise
+    : (audioCfg.denoiseEnabled !== false);
+
   const filters = [`highpass=f=${highpass}`];
 
-  if (audioCfg.denoiseEnabled !== false) {
+  if (denoiseOn) {
     const modelPath = audioCfg.rnnoiseModelPath;
     const filterModelPath = modelPath && fs.existsSync(modelPath) ? toFilterModelPath(modelPath) : null;
     if (filterModelPath) {
       const mix = Number.isFinite(audioCfg.denoiseMix) ? audioCfg.denoiseMix : 0.85;
+      // RNNoise/arnndn 的模型是按 48kHz 标定的，必须先重采样到 48k 才能真正生效，
+      // 否则频段分析错位、降噪几乎无效。输出也统一按 48kHz，避免再降回 44.1k 掉质量。
+      filters.push('aresample=48000');
       // arnndn：基于 RNN 的神经网络降噪，mix 保留部分原声让人声更自然
       filters.push(`arnndn=m=${filterModelPath}:mix=${mix}`);
-      logger.info(`降噪: arnndn 神经网络模型 (mix=${mix})`, taskId);
+      logger.info(`降噪: arnndn 神经网络模型 (mix=${mix}, 48kHz)`, taskId);
     } else {
       // 找不到模型或路径不安全时退回频域降噪，保证仍有降噪效果
       filters.push('afftdn=nf=-25');
       logger.info('降噪: 未使用 rnnoise 模型，回退到 afftdn 频域降噪', taskId);
     }
+  } else {
+    logger.info('降噪: 本次已关闭，仅做高通/低通/响度归一化', taskId);
   }
 
   filters.push(`lowpass=f=${lowpass}`);
@@ -65,7 +75,7 @@ const buildAudioFilters = (taskId = null) => {
   return filters;
 };
 
-const transcode = (inputPath, outputDir, taskId = null) => {
+const transcode = (inputPath, outputDir, taskId = null, options = {}) => {
   return new Promise(async (resolve, reject) => {
     const ffmpegPath = config.tools.ffmpegPath;
     if (ffmpegPath) {
@@ -100,12 +110,12 @@ const transcode = (inputPath, outputDir, taskId = null) => {
       totalDuration = Number(info.duration) || 0;
     } catch (_) { /* ignore — progress will just not be reported */ }
 
-    const audioFilters = buildAudioFilters(taskId);
+    const audioFilters = buildAudioFilters(taskId, options);
 
     ffmpeg(safeInputPath)
       .noVideo()
       .audioCodec('libmp3lame')
-      .audioFrequency(44100)
+      .audioFrequency(48000)
       .audioChannels(1)
       .audioBitrate(128)
       .audioFilters(audioFilters)

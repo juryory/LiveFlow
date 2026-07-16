@@ -60,6 +60,7 @@ module.exports = {
       topP: parseFloat(s.get('AI_TOP_P', 0.8)),
       maxTokens: parseInt(s.get('AI_MAX_TOKENS', 4096)),
       textTimeoutMs: parseInt(s.get('AI_TEXT_TIMEOUT_MS', 600000)),
+      imageTimeoutMs: parseInt(s.get('AI_IMAGE_TIMEOUT_MS', 300000)),
       retryCount: parseInt(s.get('AI_RETRY_COUNT', 3)),
       retryDelay: parseInt(s.get('AI_RETRY_DELAY', 1000)),
       summaryConcurrency: parseInt(s.get('AI_SUMMARY_CONCURRENCY', 10))

@@ -198,10 +198,12 @@ router.post('/tasks/:id/start', async (req, res) => {
     const mode = task.status === 'partial' ? 'resume' : 'full';
     const startFromStep = task.status === 'partial' ? findResumeStepKey(task.id) : undefined;
     const skipSteps = Array.isArray(req.body?.skipSteps) ? req.body.skipSteps : [];
+    const denoise = typeof req.body?.denoise === 'boolean' ? req.body.denoise : undefined;
     await launchWorkflow(task, {
       mode,
       startFromStep,
-      skipSteps
+      skipSteps,
+      denoise
     });
 
     res.json({
@@ -232,6 +234,7 @@ router.post('/tasks/:id/execute', async (req, res) => {
     const endAtStep = req.body?.endAtStep ?? null;
     const forceSteps = Array.isArray(req.body?.forceSteps) ? req.body.forceSteps : [];
     const skipSteps = Array.isArray(req.body?.skipSteps) ? req.body.skipSteps : [];
+    const denoise = typeof req.body?.denoise === 'boolean' ? req.body.denoise : undefined;
 
     if (!['full', 'resume', 'step_only'].includes(mode)) {
       return res.status(400).json({ error: '\u4e0d\u652f\u6301\u7684 mode' });
@@ -246,7 +249,8 @@ router.post('/tasks/:id/execute', async (req, res) => {
       startFromStep,
       endAtStep,
       forceSteps,
-      skipSteps
+      skipSteps,
+      denoise
     });
 
     res.json({
