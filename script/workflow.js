@@ -50,9 +50,11 @@ const WORKFLOW_STEPS = [
   { key: 'article', order: 13, name: '生成公众号文章1', taskKey: 'article' },
   { key: 'article2', order: 14, name: '生成公众号文章2', taskKey: 'article2' },
   { key: 'image_article', order: 15, name: '生成生图文章', taskKey: 'imageArticle' },
+  // 音频降噪：只依赖原声，转码一完就在后台并行启动，贯穿整个后续流程；软失败不阻断
   { key: 'denoise_audio', order: 16, name: '音频降噪', soft: true },
-  { key: 'cover', order: 17, name: '生成配图', taskKey: 'cover' },
-  { key: 'image_cover', order: 18, name: '生成生图文章配图', taskKey: 'cover' }
+  // 配图为图片生成，中转/网关偶发超时(524)不应拖垮已完成的文本产物，故设为软失败
+  { key: 'cover', order: 17, name: '生成配图', taskKey: 'cover', soft: true },
+  { key: 'image_cover', order: 18, name: '生成生图文章配图', taskKey: 'cover', soft: true }
 ];
 
 const STEP_KEY_MAP = new Map(WORKFLOW_STEPS.map((step) => [step.key, step]));
@@ -60,7 +62,7 @@ const PARALLEL_STEP_GROUPS = [
   ['split_srt', 'short_subtitle'],
   ['merge_srt', 'summary_parts', 'full_transcript'],
   ['summary_merge', 'clips_parts', 'timeline_parts'],
-  ['clips_merge', 'timeline_merge', 'article', 'article2', 'image_article', 'denoise_audio']
+  ['clips_merge', 'timeline_merge', 'article', 'article2', 'image_article']
 ];
 const PARALLEL_STEP_GROUP_MAP = new Map(
   PARALLEL_STEP_GROUPS.flatMap((group) => group.map((key) => [key, group]))
@@ -992,6 +994,25 @@ class Workflow {
       .filter((step) => step && step.order >= getStepIndex(stepKey) && step.order <= endIndex);
   }
 
+  // 音频降噪只依赖原声，转码完成后即可在后台并行执行，贯穿整个后续流程。
+  // 幂等：仅在原声就绪、步骤在范围内、未跳过、未完成时启动一次。
+  maybeStartDenoiseBackground(startIndex, endIndex) {
+    if (this.denoiseBgPromise) return;
+    const step = getStepByKey('denoise_audio');
+    if (!step) return;
+    if (step.order < startIndex || step.order > endIndex) return;
+    if (this.skipSteps.has('denoise_audio')) return;
+    if (!fileExists(this.audioPath)) return;
+    const row = stepOps.getByTaskKey(this.taskId, 'denoise_audio');
+    if (row && row.status === 'completed') return;
+    logger.info('音频降噪: 已在后台并行启动（与后续步骤同时进行）', this.taskId);
+    // executeStep 对软步骤内部已吞掉异常；这里再兜一层，保证后台任务永不抛出
+    this.denoiseBgPromise = this.executeStep(step).catch((err) => {
+      logger.warn(`音频降噪后台任务异常: ${err.message}`, this.taskId);
+      return null;
+    });
+  }
+
   async executeParallelSteps(steps) {
     const executable = [];
 
@@ -1036,6 +1057,9 @@ class Workflow {
 
     try {
       for (let index = startIndex; index <= endIndex; index += 1) {
+        // 原声一就绪就把降噪甩到后台并行跑（不阻塞后续步骤）
+        this.maybeStartDenoiseBackground(startIndex, endIndex);
+
         const currentStep = WORKFLOW_STEPS[index];
         const parallelSteps = this.getParallelStepsFrom(currentStep.key, endIndex);
         if (parallelSteps.length > 0 && parallelSteps[0].key === currentStep.key) {
@@ -1049,7 +1073,16 @@ class Workflow {
           continue;
         }
 
+        // 降噪已在后台并行执行，主循环不再顺序跑它
+        if (currentStep.key === 'denoise_audio') continue;
+
         await this.executeStep(currentStep);
+      }
+
+      // 收尾前等待后台降噪跑完（若还没结束）
+      if (this.denoiseBgPromise) {
+        logger.info('等待后台音频降噪完成...', this.taskId);
+        await this.denoiseBgPromise;
       }
 
       const finalStatus = endIndex < WORKFLOW_STEPS.length - 1 || this.mode === 'step_only'
@@ -1079,6 +1112,10 @@ class Workflow {
         outputs: this.buildArtifactsSnapshot()
       };
     } catch (err) {
+      // 主流程失败也要收掉后台降噪，避免遗留悬挂进程
+      if (this.denoiseBgPromise) {
+        try { await this.denoiseBgPromise; } catch (_) { /* 已是软失败，忽略 */ }
+      }
       logger.error(`工作流失败: ${err.message}`, this.taskId);
       return {
         success: false,
