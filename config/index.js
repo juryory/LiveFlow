@@ -90,6 +90,8 @@ module.exports = {
       deepfilterBin: s.get('DEEPFILTER_BIN', ''),
       deepfilterAttenLimit: parseInt(s.get('DEEPFILTER_ATTEN_LIMIT', 0)) || 0,
       deepfilterTimeoutMs: parseInt(s.get('DEEPFILTER_TIMEOUT_MS', 2400000)) || 2400000,
+      // DFN 单线程，切成多段并行可近线性提速。默认 2：留出核心给同时运行的主工作流
+      deepfilterChunks: Math.max(1, Math.min(4, parseInt(s.get('DEEPFILTER_CHUNKS', 2)) || 2)),
       highpass: parseInt(s.get('AUDIO_HIGHPASS', 120)),
       lowpass: parseInt(s.get('AUDIO_LOWPASS', 13000))
     };

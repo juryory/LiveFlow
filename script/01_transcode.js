@@ -67,8 +67,157 @@ const execFileAsync = (bin, args, label, opts = {}) => new Promise((resolve, rej
   });
 });
 
-// 用 DeepFilterNet 命令行做降噪（两趟 ffmpeg + 一次 DFN）。任一环节失败即抛错，由上层回退到内置降噪。
-// 流程：ffmpeg 提取 48k 单声道 wav(含高通) -> deep-filter 降噪 -> ffmpeg 低通+响度归一化编码为 mp3
+// DFN 是单线程的（实测稳定占满 1 个核），把音频切成多段并行处理可近线性提速。
+// 段边界处模型内部状态尚未收敛，故每段向前多取 OVERLAP 秒用于预热，降噪后再裁掉，
+// 保证拼接结果与原声逐样本对齐（时间轴不漂移）。
+const DFN_SAMPLE_RATE = 48000;
+const DFN_CHUNK_OVERLAP_SEC = 2;
+// 音频太短时切分收益抵不过额外的进程与拼接开销；且每段至少要有意义的长度
+const DFN_CHUNK_MIN_TOTAL_SEC = 120;
+const DFN_CHUNK_MIN_SEG_SEC = 30;
+
+// 规划分片，全程以采样点(整数)为单位，避免浮点秒 toFixed 舍入导致各片累加对不上原时长。
+// 分界点用 round(i*total/n) 计算，天然连续、无缝、总和恰为 total。
+// inStartSample/inEndSample 是喂给 DFN 的（含预热重叠）区间[起, 止)；
+// cropStartSample/cropEndSample 是降噪后要保留的区间（相对该分片自身的起点，[起, 止)，止为排它）。
+const planDfnChunks = (duration, chunkCount) => {
+  const total = Math.round(duration * DFN_SAMPLE_RATE);
+  const overlap = DFN_CHUNK_OVERLAP_SEC * DFN_SAMPLE_RATE;
+  const bound = (i) => Math.round((i * total) / chunkCount);
+  return Array.from({ length: chunkCount }, (_, index) => {
+    const segStart = bound(index);
+    const segEnd = index === chunkCount - 1 ? total : bound(index + 1);
+    const inStart = Math.max(0, segStart - overlap);
+    return {
+      index,
+      inStartSample: inStart,
+      inEndSample: Math.min(total, segEnd + overlap),
+      cropStartSample: segStart - inStart,
+      cropEndSample: (segStart - inStart) + (segEnd - segStart)
+    };
+  });
+};
+
+// 依据音频时长与配置决定切几片；无法探测时长则不切。
+const resolveDfnChunkCount = async (inputPath, taskId) => {
+  const desired = config.audio.deepfilterChunks;
+  if (!Number.isFinite(desired) || desired <= 1) return { count: 1, duration: null };
+
+  let duration = null;
+  try {
+    const info = await getMediaInfo(inputPath);
+    duration = parseFloat(info && info.duration);
+  } catch (err) {
+    logger.warn(`降噪: 无法探测音频时长，本次不分片: ${err.message}`, taskId);
+    return { count: 1, duration: null };
+  }
+  if (!Number.isFinite(duration) || duration < DFN_CHUNK_MIN_TOTAL_SEC) {
+    return { count: 1, duration };
+  }
+
+  const maxBySeg = Math.floor(duration / DFN_CHUNK_MIN_SEG_SEC);
+  return { count: Math.max(1, Math.min(desired, maxBySeg)), duration };
+};
+
+// 一趟解码切出全部分片：asplit 复制流后各自 atrim。
+// 解码本来就要做，切分只是多写几个文件，几乎不增加耗时。
+const extractDfnChunks = async (inputPath, chunks, workDir, highpass) => {
+  const ffmpegBin = config.tools.ffmpegPath || 'ffmpeg';
+  const paths = chunks.map((c) => path.join(workDir, `__dfn_in_${c.index}.wav`));
+  // 降 3dB 留出余量，避免 DFN 输出削波（clipping），后续 loudnorm 会补回响度
+  const head = `[0:a]highpass=f=${highpass},volume=-3dB,aresample=48000`;
+
+  if (chunks.length === 1) {
+    await execFileAsync(ffmpegBin, [
+      '-y', '-i', inputPath, '-vn',
+      '-af', `highpass=f=${highpass},volume=-3dB,aresample=48000`,
+      '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', paths[0]
+    ], 'DeepFilterNet 预处理');
+    return paths;
+  }
+
+  const labels = chunks.map((c) => `[s${c.index}]`).join('');
+  const trims = chunks.map((c) =>
+    // 按采样点裁剪(end_sample 排它)，避免浮点秒误差；asetpts 归零起点，否则 wav 会带着原始 pts 偏移
+    `[s${c.index}]atrim=start_sample=${c.inStartSample}:end_sample=${c.inEndSample},asetpts=PTS-STARTPTS[o${c.index}]`
+  );
+  const filter = `${head},asplit=${chunks.length}${labels};${trims.join(';')}`;
+
+  const args = ['-y', '-i', inputPath, '-vn', '-filter_complex', filter];
+  chunks.forEach((c) => {
+    args.push('-map', `[o${c.index}]`, '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', paths[c.index]);
+  });
+  await execFileAsync(ffmpegBin, args, 'DeepFilterNet 预处理(分片)');
+  return paths;
+};
+
+// 对单个分片跑 deep-filter，返回降噪后的 wav 路径。每片独立输出目录，避免依赖 DFN 的命名规则。
+const runDfnOnChunk = async (bin, chunkPath, outRoot, index) => {
+  const audioCfg = config.audio || {};
+  const outDir = path.join(outRoot, String(index));
+  ensureDir(outDir);
+
+  // -D 补偿模型延迟以保持时间轴对齐；
+  // RUST_LOG=error 抑制逐帧削波告警刷屏（否则 stderr 可能撑爆缓冲）；超时可配置，默认 40 分钟
+  const dfnArgs = ['-o', outDir, '-D'];
+  if (Number.isFinite(audioCfg.deepfilterAttenLimit) && audioCfg.deepfilterAttenLimit > 0) {
+    dfnArgs.push('-a', String(audioCfg.deepfilterAttenLimit));
+  }
+  dfnArgs.push(chunkPath);
+
+  const dfnTimeout = Number.isFinite(audioCfg.deepfilterTimeoutMs) && audioCfg.deepfilterTimeoutMs > 0
+    ? audioCfg.deepfilterTimeoutMs
+    : 2400000;
+  await execFileAsync(bin, dfnArgs, `DeepFilterNet 降噪(分片${index + 1})`, {
+    timeout: dfnTimeout,
+    env: { ...process.env, RUST_LOG: 'error' }
+  });
+
+  const produced = fs.existsSync(outDir)
+    ? fs.readdirSync(outDir).filter((f) => f.toLowerCase().endsWith('.wav'))
+    : [];
+  if (produced.length === 0) {
+    throw new Error(`DeepFilterNet 分片${index + 1}未产生输出文件`);
+  }
+  return path.join(outDir, produced[0]);
+};
+
+// 裁掉各分片的预热重叠区 -> 拼接 -> 低通 + 响度归一化 -> mp3。单趟 ffmpeg，与不分片时开销相同。
+const assembleDfnChunks = async (denoisedPaths, chunks, outputPath, lowpass) => {
+  const ffmpegBin = config.tools.ffmpegPath || 'ffmpeg';
+  const tail = `lowpass=f=${lowpass},loudnorm=I=-16:TP=-1.5:LRA=11`;
+
+  if (denoisedPaths.length === 1) {
+    await execFileAsync(ffmpegBin, [
+      '-y', '-i', denoisedPaths[0], '-vn',
+      '-af', tail,
+      '-ar', '48000', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', outputPath
+    ], 'DeepFilterNet 编码输出');
+    return;
+  }
+
+  const trims = chunks.map((c) =>
+    `[${c.index}:a]atrim=start_sample=${c.cropStartSample}:end_sample=${c.cropEndSample},asetpts=PTS-STARTPTS[t${c.index}]`
+  );
+  const concatIn = chunks.map((c) => `[t${c.index}]`).join('');
+  const filter = [
+    ...trims,
+    `${concatIn}concat=n=${chunks.length}:v=0:a=1[c]`,
+    `[c]${tail}[out]`
+  ].join(';');
+
+  const args = ['-y'];
+  denoisedPaths.forEach((p) => args.push('-i', p));
+  args.push(
+    '-filter_complex', filter, '-map', '[out]',
+    '-ar', '48000', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', outputPath
+  );
+  await execFileAsync(ffmpegBin, args, 'DeepFilterNet 拼接编码输出');
+};
+
+// 用 DeepFilterNet 命令行做降噪（两趟 ffmpeg + N 个并行 DFN 进程）。
+// 任一环节失败即抛错，由上层回退到内置降噪。
+// 流程：ffmpeg 提取 48k 单声道 wav 并切片(含高通) -> 并行 deep-filter -> ffmpeg 裁重叠+拼接+低通+响度归一化 -> mp3
 const runDeepFilterDenoise = async (inputPath, outputPath, workDir, taskId) => {
   const audioCfg = config.audio || {};
   const bin = audioCfg.deepfilterBin;
@@ -76,63 +225,45 @@ const runDeepFilterDenoise = async (inputPath, outputPath, workDir, taskId) => {
     throw new Error('未配置 DeepFilterNet 可执行文件路径 (DEEPFILTER_BIN)');
   }
 
-  const ffmpegBin = config.tools.ffmpegPath || 'ffmpeg';
   const highpass = Number.isFinite(audioCfg.highpass) ? audioCfg.highpass : 120;
   const lowpass = Number.isFinite(audioCfg.lowpass) ? audioCfg.lowpass : 13000;
-  const tmpIn = path.join(workDir, '__dfn_in.wav');
-  const outDir = path.join(workDir, '__dfn_out');
+  const outRoot = path.join(workDir, '__dfn_out');
 
-  fs.rmSync(outDir, { recursive: true, force: true });
-  fs.rmSync(tmpIn, { force: true });
-  ensureDir(outDir);
+  const { count, duration } = await resolveDfnChunkCount(inputPath, taskId);
+  const chunks = Number.isFinite(duration) && count > 1
+    ? planDfnChunks(duration, count)
+    : [{ index: 0 }]; // 单片：不走 atrim 分支，无需采样区间字段
+
+  const chunkPaths = chunks.map((c) => path.join(workDir, `__dfn_in_${c.index}.wav`));
+  const cleanup = () => {
+    chunkPaths.forEach((p) => fs.rmSync(p, { force: true }));
+    fs.rmSync(outRoot, { recursive: true, force: true });
+  };
+
+  cleanup();
+  ensureDir(outRoot);
 
   try {
-    logger.info('降噪: 使用 DeepFilterNet (外部命令行模型)', taskId);
+    logger.info(
+      chunks.length > 1
+        ? `降噪: 使用 DeepFilterNet (外部命令行模型)，切 ${chunks.length} 片并行处理`
+        : '降噪: 使用 DeepFilterNet (外部命令行模型)',
+      taskId
+    );
 
-    // 1) 提取 48kHz 单声道 wav（DFN 按 48k 训练），先做高通去低频轰鸣；
-    //    降 3dB 留出余量，避免 DFN 输出削波（clipping），后续 loudnorm 会补回响度
-    await execFileAsync(ffmpegBin, [
-      '-y', '-i', inputPath, '-vn',
-      '-af', `highpass=f=${highpass},volume=-3dB,aresample=48000`,
-      '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', tmpIn
-    ], 'DeepFilterNet 预处理');
+    await extractDfnChunks(inputPath, chunks, workDir, highpass);
 
-    // 2) DeepFilterNet 降噪；-D 补偿模型延迟以保持时间轴对齐。
-    //    RUST_LOG=error 抑制逐帧削波告警刷屏（否则 stderr 可能撑爆缓冲）；超时可配置，默认 30 分钟
-    const dfnArgs = ['-o', outDir, '-D'];
-    if (Number.isFinite(audioCfg.deepfilterAttenLimit) && audioCfg.deepfilterAttenLimit > 0) {
-      dfnArgs.push('-a', String(audioCfg.deepfilterAttenLimit));
-    }
-    dfnArgs.push(tmpIn);
-    const dfnTimeout = Number.isFinite(audioCfg.deepfilterTimeoutMs) && audioCfg.deepfilterTimeoutMs > 0
-      ? audioCfg.deepfilterTimeoutMs
-      : 2400000;
-    await execFileAsync(bin, dfnArgs, 'DeepFilterNet 降噪', {
-      timeout: dfnTimeout,
-      env: { ...process.env, RUST_LOG: 'error' }
-    });
+    // DFN 内存与音频时长成正比，切片后每片内存等比下降，并行总占用与不切时相当
+    const denoisedPaths = await Promise.all(
+      chunks.map((c) => runDfnOnChunk(bin, chunkPaths[c.index], outRoot, c.index))
+    );
 
-    // 3) 取 DFN 输出的 wav
-    const produced = fs.existsSync(outDir)
-      ? fs.readdirSync(outDir).filter((f) => f.toLowerCase().endsWith('.wav'))
-      : [];
-    if (produced.length === 0) {
-      throw new Error('DeepFilterNet 未产生输出文件');
-    }
-    const denoisedWav = path.join(outDir, produced[0]);
-
-    // 4) 低通 + 响度归一化，编码为最终 mp3
-    await execFileAsync(ffmpegBin, [
-      '-y', '-i', denoisedWav, '-vn',
-      '-af', `lowpass=f=${lowpass},loudnorm=I=-16:TP=-1.5:LRA=11`,
-      '-ar', '48000', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', outputPath
-    ], 'DeepFilterNet 编码输出');
+    await assembleDfnChunks(denoisedPaths, chunks, outputPath, lowpass);
 
     logger.success('降噪: DeepFilterNet 处理完成', taskId);
     return outputPath;
   } finally {
-    fs.rmSync(tmpIn, { force: true });
-    fs.rmSync(outDir, { recursive: true, force: true });
+    cleanup();
   }
 };
 
