@@ -6,6 +6,10 @@ node_modules/
 config/.env
 .env
 
+# 生图独立测试：含 API Key 与粘贴的文章内容，不入库
+script/生图测试.env
+script/生图测试输入.md
+
 # Upload directory (keep structure)
 upload/*
 !upload/.gitkeep
