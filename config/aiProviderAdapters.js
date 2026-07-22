@@ -622,9 +622,11 @@ function toDataUri(mimeType, base64Data) {
   return `data:${mimeType};base64,${base64Data}`;
 }
 
-async function invokeImage(rawSource, modelId, prompt) {
+async function invokeImage(rawSource, modelId, prompt, options = {}) {
   const source = normalizeSource(rawSource);
   const resolvedModelId = source.protocol === PROTOCOLS.GEMINI ? normalizeGeminiModelId(modelId) : modelId;
+  // size 仅 OpenAI 兼容协议的 images/generations 使用；Gemini generateContent 无此参数
+  const size = String(options.size || '1024x1024').trim() || '1024x1024';
 
   if (source.protocol === PROTOCOLS.ANTHROPIC) {
     throw new Error('Anthropic 协议当前不支持图片生成');
@@ -662,7 +664,7 @@ async function invokeImage(rawSource, modelId, prompt) {
     model: resolvedModelId,
     prompt,
     n: 1,
-    size: '1024x1024'
+    size
   }, {
     headers: getOpenAIHeaders(source),
     timeout: getImageTimeoutMs(),

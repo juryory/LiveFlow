@@ -2,6 +2,7 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const { settingsStore: s } = require('./settingsStore');
+const { normalizeImageSize } = require('./imageSize');
 
 module.exports = {
   // 服务器配置
@@ -63,7 +64,10 @@ module.exports = {
       imageTimeoutMs: parseInt(s.get('AI_IMAGE_TIMEOUT_MS', 300000)),
       retryCount: parseInt(s.get('AI_RETRY_COUNT', 3)),
       retryDelay: parseInt(s.get('AI_RETRY_DELAY', 1000)),
-      summaryConcurrency: parseInt(s.get('AI_SUMMARY_CONCURRENCY', 10))
+      summaryConcurrency: parseInt(s.get('AI_SUMMARY_CONCURRENCY', 10)),
+      // 生图尺寸：普通配图 / 生图文章配图 各一份，非法值自动回退，避免脏值导致生图崩溃
+      imageSizeCover: normalizeImageSize(s.get('IMAGE_SIZE_COVER', '1024x1024'), '1024x1024'),
+      imageSizeImageArticle: normalizeImageSize(s.get('IMAGE_SIZE_IMAGE_ARTICLE', '1024x1536'), '1024x1536')
     };
   },
 

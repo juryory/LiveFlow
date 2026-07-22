@@ -22,6 +22,7 @@ const {
   testModel,
   isLikelyAuthError
 } = require('../../config/aiProviderAdapters');
+const { validateImageSize } = require('../../config/imageSize');
 const { settingsStore } = require('../../config/settingsStore');
 const logger = require('../../utils/logger');
 const { sendError } = require('../../utils/httpErrors');
@@ -89,8 +90,13 @@ const BASE_DEFAULTS = {
   DEEPFILTER_BIN: '',
   DEEPFILTER_ATTEN_LIMIT: '0',
   DEEPFILTER_TIMEOUT_MS: '2400000',
-  DEEPFILTER_CHUNKS: '2'
+  DEEPFILTER_CHUNKS: '2',
+  IMAGE_SIZE_COVER: '1024x1024',
+  IMAGE_SIZE_IMAGE_ARTICLE: '1024x1536'
 };
+
+// 保存时需按官方约束校验的尺寸类设置项
+const IMAGE_SIZE_KEYS = new Set(['IMAGE_SIZE_COVER', 'IMAGE_SIZE_IMAGE_ARTICLE']);
 
 function getMaskedScalarSettings() {
   const result = {};
@@ -253,7 +259,14 @@ router.post('/settings', (req, res) => {
         continue;
       }
 
-      if (SECRET_KEYS.has(key)) {
+      if (IMAGE_SIZE_KEYS.has(key)) {
+        // 自定义尺寸须符合 gpt-image 官方约束，非法值直接拒绝保存
+        const check = validateImageSize(value);
+        if (!check.ok) {
+          return res.status(400).json({ success: false, error: `图片尺寸「${value}」不合法：${check.error}` });
+        }
+        scalarUpdates[key] = check.value;
+      } else if (SECRET_KEYS.has(key)) {
         if (key === 'SETTINGS_ACCESS_PASSWORD') {
           if (value === '__CLEAR__') {
             scalarUpdates[key] = '';

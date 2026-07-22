@@ -65,12 +65,13 @@ const generateCover = async (articlePath, outputDir, taskId = null) => {
   return [outputPath];
 };
 
-const generateSingleCover = async (prompt, outputPath, taskId = null) => {
+const generateSingleCover = async (prompt, outputPath, taskId = null, size = null) => {
   logger.step('生成封面', 'start', taskId);
   ensureDir(path.dirname(outputPath));
 
   try {
-    const imageUrl = await callImageAI(prompt, 'cover');
+    const options = size ? { size } : {};
+    const imageUrl = await callImageAI(prompt, 'cover', options);
     await downloadImage(imageUrl, outputPath, taskId);
     logger.step('生成封面', 'complete', taskId);
     return outputPath;
@@ -86,12 +87,13 @@ const generateCoverFromArticle = async (articlePath, outputPath, taskId = null) 
   }
 
   const prompt = buildCoverPromptFromArticle(articlePath);
+  const size = config.ai.imageSizeCover;
   let attempts = 0;
 
   while (attempts < config.ai.retryCount) {
     attempts += 1;
     try {
-      return await generateSingleCover(prompt, outputPath, taskId);
+      return await generateSingleCover(prompt, outputPath, taskId, size);
     } catch (err) {
       if (attempts >= config.ai.retryCount) {
         logger.error(`生成配图失败: ${err.message}`, taskId);
@@ -111,12 +113,13 @@ const generateCoverFromImageArticle = async (imageArticlePath, outputPath, taskI
   }
 
   const prompt = buildImageArticlePrompt(fs.readFileSync(imageArticlePath, 'utf8'));
+  const size = config.ai.imageSizeImageArticle;
   let attempts = 0;
 
   while (attempts < config.ai.retryCount) {
     attempts += 1;
     try {
-      return await generateSingleCover(prompt, outputPath, taskId);
+      return await generateSingleCover(prompt, outputPath, taskId, size);
     } catch (err) {
       if (attempts >= config.ai.retryCount) {
         logger.error(`生成生图文章配图失败: ${err.message}`, taskId);

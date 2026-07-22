@@ -268,9 +268,9 @@ async function invokeTaskText(taskKey, prompt, content, options = {}) {
   });
 }
 
-async function invokeTaskImage(taskKey, prompt) {
+async function invokeTaskImage(taskKey, prompt, options = {}) {
   const model = getTaskModel(taskKey);
-  return invokeImage(model, model.modelId, prompt);
+  return invokeImage(model, model.modelId, prompt, options);
 }
 
 module.exports = {

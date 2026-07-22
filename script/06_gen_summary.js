@@ -20,11 +20,11 @@ const callAI = async (prompt, content, taskKey = 'summary', options = {}) => {
   }
 };
 
-const callImageAI = async (prompt, taskKey = 'cover') => {
+const callImageAI = async (prompt, taskKey = 'cover', options = {}) => {
   try {
     const model = aiConfig.getTaskModel(taskKey);
-    logger.debug(`生成图片: ${model.sourceName}/${model.modelId}`);
-    return await aiConfig.invokeTaskImage(taskKey, prompt);
+    logger.debug(`生成图片: ${model.sourceName}/${model.modelId} size=${options.size || '默认'}`);
+    return await aiConfig.invokeTaskImage(taskKey, prompt, options);
   } catch (err) {
     logger.error(`图片生成失败: ${err.message}`);
     throw err;
