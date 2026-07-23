@@ -994,7 +994,7 @@ function ensureHtml2canvas() {
   if (_html2canvasPromise) return _html2canvasPromise;
   _html2canvasPromise = new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = '/vendor/html2canvas/html2canvas.min.js';
+    s.src = '/vendor/html2canvas.min.js';
     s.onload = () => resolve(window.html2canvas);
     s.onerror = () => { _html2canvasPromise = null; reject(new Error('html2canvas 加载失败（服务器需 npm install）')); };
     document.head.appendChild(s);

@@ -54,10 +54,8 @@ app.get('/settings.html', redirectSettingsPageIfUnauthorized, (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'settings.html'));
 });
 
+// public 下含 vendor/html2canvas.min.js（前端“下载长图”兜底用，已随仓库提供，离线可用）
 app.use(express.static(path.join(__dirname, 'public')));
-
-// 前端“下载长图”兜底所需的 html2canvas（离线本地加载，不依赖 CDN）
-app.use('/vendor/html2canvas', express.static(path.join(__dirname, '..', 'node_modules', 'html2canvas', 'dist')));
 
 // 静态文件访问 - 上传目录
 app.use('/files', express.static(config.server.uploadDir));
