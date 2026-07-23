@@ -1,0 +1,102 @@
+/**
+ * 把 HTML 长图页面用无头 Chromium 整页截图为一张 PNG 长图。
+ * 依赖 puppeteer-core + 一个外部 Chrome/Chromium（路径经设置页 CHROME_PATH 配置）。
+ * 页面固定 860px 宽（与 HTML提示词 一致），deviceScaleFactor=2 输出高清长图。
+ *
+ * 注意：服务器需安装中文字体（如 fonts-noto-cjk），否则截图会出现方块乱码。
+ */
+
+const fs = require('fs');
+const path = require('path');
+const config = require('../config');
+const logger = require('../utils/logger');
+const { ensureDir } = require('../utils/helpers');
+
+const PAGE_WIDTH = 860;
+
+// 把本地文件路径转成 file:// URL（正斜杠），兼容 Windows 盘符
+const toFileUrl = (absPath) => {
+  let p = path.resolve(absPath).split(path.sep).join('/');
+  if (!p.startsWith('/')) p = `/${p}`; // Windows: C:/... -> /C:/...
+  return `file://${encodeURI(p)}`;
+};
+
+const renderHtmlToImage = async (htmlPath, outputPath, taskId = null) => {
+  logger.step('渲染HTML长图', 'start', taskId);
+
+  if (!fs.existsSync(htmlPath)) {
+    throw new Error(`找不到 HTML 文件: ${htmlPath}`);
+  }
+  const execPath = config.tools.chromePath;
+  if (!execPath) {
+    throw new Error('未配置 Chrome/Chromium 可执行文件路径 (CHROME_PATH)');
+  }
+  if (!fs.existsSync(execPath)) {
+    throw new Error(`Chrome/Chromium 不存在: ${execPath}`);
+  }
+
+  // 延迟 require，未安装 puppeteer-core 时给出清晰提示（本步为软失败，不阻断工作流）
+  let puppeteer;
+  try {
+    puppeteer = require('puppeteer-core');
+  } catch (_) {
+    throw new Error('未安装 puppeteer-core，请在服务器执行 npm install');
+  }
+
+  ensureDir(path.dirname(outputPath));
+
+  const browser = await puppeteer.launch({
+    executablePath: execPath,
+    headless: 'new',
+    // N150/低内存服务器：禁沙盒/共享内存/GPU，避免崩溃
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      '--force-device-scale-factor=2'
+    ]
+  });
+
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: PAGE_WIDTH, height: 1200, deviceScaleFactor: 2 });
+
+    // 自包含页面本地加载即可；给外部字体/资源留最多 30s，超时也继续截图
+    try {
+      await page.goto(toFileUrl(htmlPath), { waitUntil: 'networkidle2', timeout: 30000 });
+    } catch (err) {
+      logger.warn(`页面加载未达 networkidle（继续截图）: ${err.message}`, taskId);
+    }
+
+    // 等字体就绪，避免截到 fallback 字形
+    await page.evaluate(async () => {
+      if (document.fonts && document.fonts.ready) {
+        try { await document.fonts.ready; } catch (_) { /* ignore */ }
+      }
+    });
+
+    await page.screenshot({ path: outputPath, fullPage: true, type: 'png' });
+  } finally {
+    await browser.close();
+  }
+
+  logger.step('渲染HTML长图', 'complete', taskId);
+  logger.success(`长图已保存: ${outputPath}`, taskId);
+  return outputPath;
+};
+
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  if (args.length < 2) {
+    console.log('用法: node 17_render_long_image.js <HTML文件> <PNG输出文件>');
+    process.exit(1);
+  }
+  renderHtmlToImage(args[0], args[1])
+    .then((p) => { console.log(`长图: ${p}`); process.exit(0); })
+    .catch((err) => { console.error(`错误: ${err.message}`); process.exit(1); });
+}
+
+module.exports = {
+  renderHtmlToImage
+};

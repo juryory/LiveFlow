@@ -1,5 +1,5 @@
 const SCALAR_SETTING_KEYS = [
-  'FFMPEG_PATH', 'YTDLP_PATH', 'PORT',
+  'FFMPEG_PATH', 'YTDLP_PATH', 'CHROME_PATH', 'PORT',
   'SETTINGS_ACCESS_PASSWORD',
   'TENCENT_SECRET_ID', 'TENCENT_SECRET_KEY', 'TENCENT_REGION',
   'COS_BUCKET', 'COS_REGION',
@@ -41,12 +41,13 @@ const state = {
 
 let browserTargetId = null;
 let browserParent = null;
-const TOOL_PATH_INPUT_IDS = ['FFMPEG_PATH', 'YTDLP_PATH', 'DEEPFILTER_BIN'];
+const TOOL_PATH_INPUT_IDS = ['FFMPEG_PATH', 'YTDLP_PATH', 'DEEPFILTER_BIN', 'CHROME_PATH'];
 
 const TOOL_TEST_MAP = {
   ffmpeg: { inputId: 'FFMPEG_PATH', resultId: 'test-ffmpeg-result', endpoint: '/api/settings/test-ffmpeg' },
   ytdlp: { inputId: 'YTDLP_PATH', resultId: 'test-ytdlp-result', endpoint: '/api/settings/test-ytdlp' },
-  deepfilter: { inputId: 'DEEPFILTER_BIN', resultId: 'test-deepfilter-result', endpoint: '/api/settings/test-deepfilter' }
+  deepfilter: { inputId: 'DEEPFILTER_BIN', resultId: 'test-deepfilter-result', endpoint: '/api/settings/test-deepfilter' },
+  chrome: { inputId: 'CHROME_PATH', resultId: 'test-chrome-result', endpoint: '/api/settings/test-chrome' }
 };
 
 // 模型源默认折叠；只记忆用户主动展开过的源（按 sourceId 持久化到 localStorage）

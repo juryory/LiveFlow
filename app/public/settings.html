@@ -126,6 +126,16 @@
         <p class="hint">配合“音频降噪 → 降噪引擎”选 DeepFilterNet 使用。已放到 /usr/bin 等 PATH 目录时直接填 <code>deep-filter</code> 即可。</p>
         <div class="test-result" id="test-deepfilter-result"></div>
       </div>
+      <div class="form-group">
+        <label for="CHROME_PATH">Chrome/Chromium 可执行文件（HTML 长图截图）</label>
+        <div class="input-with-btn">
+          <input type="text" id="CHROME_PATH" placeholder="如 /usr/bin/chromium 或 /usr/bin/google-chrome">
+          <button class="btn secondary btn-sm" type="button" onclick="pickExecutable('CHROME_PATH')">选择</button>
+          <button class="btn secondary btn-sm" type="button" onclick="testTool('chrome')">测试</button>
+        </div>
+        <p class="hint">用于把「HTML长图」整页截成 PNG。Linux 先装 Chromium（<code>apt install chromium</code>）与中文字体（<code>apt install fonts-noto-cjk</code>，否则截图为方块乱码）。留空则不自动截图，可用结果页“下载长图”在浏览器里兜底导出。</p>
+        <div class="test-result" id="test-chrome-result"></div>
+      </div>
     </section>
 
     <section class="settings-section">

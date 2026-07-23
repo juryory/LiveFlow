@@ -31,6 +31,7 @@ const genClips = require('./12_gen_clips');
 const renderHtml = require('./13_render_html');
 const genShortSubtitle = require('./15_gen_short_subtitle');
 const genHtmlArticle = require('./16_gen_html_article');
+const renderLongImage = require('./17_render_long_image');
 
 let dbInitialized = false;
 
@@ -176,6 +177,7 @@ class Workflow {
     this.article2HtmlPath = path.join(this.workDir, `${this.videoName}-公众号文章2.html`);
     this.imageArticlePath = path.join(this.workDir, `${this.videoName}-生图文章.md`);
     this.htmlArticlePath = path.join(this.workDir, `${this.videoName}-HTML长图.html`);
+    this.htmlImagePath = path.join(this.workDir, `${this.videoName}-HTML长图.png`);
     this.denoiseAudioPath = path.join(this.workDir, `${this.videoName}-降噪.mp3`);
     this.coverPath = path.join(this.workDir, `${this.videoName}-公众号配图.jpg`);
     this.imageCoverPath = path.join(this.workDir, `${this.videoName}-生图文章配图.jpg`);
@@ -325,6 +327,10 @@ class Workflow {
       this.htmlArticlePath = rows.get('html_article').output_path;
     } else if (fileExists(artifactState.htmlArticlePath)) {
       this.htmlArticlePath = artifactState.htmlArticlePath;
+    }
+
+    if (fileExists(artifactState.htmlImagePath)) {
+      this.htmlImagePath = artifactState.htmlImagePath;
     }
 
     if (dirExists(rows.get('timeline_parts')?.output_path)) {
@@ -481,7 +487,7 @@ class Workflow {
       case 'image_cover':
         return [this.imageCoverPath];
       case 'html_article':
-        return [this.htmlArticlePath];
+        return [this.htmlArticlePath, this.htmlImagePath];
       case 'timeline_parts':
         return [this.timelineDir];
       case 'timeline_merge':
@@ -607,7 +613,7 @@ class Workflow {
       case 'image_cover':
         return [this.imageCoverPath];
       case 'html_article':
-        return [this.htmlArticlePath].filter(Boolean);
+        return [this.htmlArticlePath, this.htmlImagePath].filter(Boolean);
       case 'timeline_parts':
         return [this.timelineDir];
       case 'timeline_merge':
@@ -662,6 +668,7 @@ class Workflow {
       coverPath: fileExists(this.coverPath) ? this.coverPath : null,
       imageCoverPath: fileExists(this.imageCoverPath) ? this.imageCoverPath : null,
       htmlArticlePath: fileExists(this.htmlArticlePath) ? this.htmlArticlePath : null,
+      htmlImagePath: fileExists(this.htmlImagePath) ? this.htmlImagePath : null,
       timelineDir: dirExists(this.timelineDir) ? this.timelineDir : null,
       timelinePath: fileExists(this.timelinePath) ? this.timelinePath : null,
       clipsDir: dirExists(this.clipsDir) ? this.clipsDir : null,
@@ -865,9 +872,18 @@ class Workflow {
         }
         await genHtmlArticle.generateHtmlArticle(this.article2Path, this.htmlArticlePath, this.taskId);
         await this.uploadOutputToCos(this.htmlArticlePath, stepKey);
+        const htmlOutputs = [this.htmlArticlePath];
+        // 无头浏览器把 HTML 整页截成 PNG 长图；Chromium 未装/失败不影响已产出的 HTML
+        try {
+          await renderLongImage.renderHtmlToImage(this.htmlArticlePath, this.htmlImagePath, this.taskId);
+          await this.uploadOutputToCos(this.htmlImagePath, stepKey);
+          htmlOutputs.push(this.htmlImagePath);
+        } catch (err) {
+          logger.warn(`HTML长图截图失败（不影响 HTML 产物，可用前端“下载长图”兜底）: ${err.message}`, this.taskId);
+        }
         return {
           outputPath: this.htmlArticlePath,
-          outputPaths: [this.htmlArticlePath]
+          outputPaths: htmlOutputs
         };
       }
       case 'timeline_parts':

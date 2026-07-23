@@ -53,6 +53,7 @@ const SECRET_KEYS = new Set([
 
 const BASE_DEFAULTS = {
   FFMPEG_PATH: '',
+  CHROME_PATH: '',
   YTDLP_PATH: '',
   PORT: '3000',
   TENCENT_SECRET_ID: '',
@@ -481,6 +482,26 @@ router.post('/settings/test-deepfilter', (req, res) => {
 
     const firstLine = String(stdout || stderr || '').split('\n').map((l) => l.trim()).find(Boolean) || 'deep-filter';
     return res.json({ success: true, version: firstLine });
+  });
+});
+
+router.post('/settings/test-chrome', (req, res) => {
+  const chromePath = req.body?.path;
+  if (!chromePath) {
+    return res.status(400).json({ success: false, error: '请先填写 Chrome/Chromium 路径' });
+  }
+
+  execFile(chromePath, ['--version'], { timeout: 8000 }, (err, stdout, stderr) => {
+    if (err) {
+      const detail = String(stderr || stdout || '').trim();
+      const suffix = detail ? ` | ${detail.slice(0, 200)}` : '';
+      return res.status(400).json({
+        success: false,
+        error: `Chrome/Chromium 不可用: ${err.message}${suffix}`
+      });
+    }
+
+    return res.json({ success: true, version: String(stdout || stderr || '').trim() });
   });
 });
 

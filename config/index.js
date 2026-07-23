@@ -77,7 +77,9 @@ module.exports = {
   get tools() {
     return {
       ffmpegPath: s.get('FFMPEG_PATH', ''),
-      ytdlpPath: s.get('YTDLP_PATH', '')
+      ytdlpPath: s.get('YTDLP_PATH', ''),
+      // 无头浏览器可执行文件，用于把 HTML 长图整页截图为 PNG（puppeteer-core）
+      chromePath: s.get('CHROME_PATH', '')
     };
   },
 

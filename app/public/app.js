@@ -908,6 +908,10 @@ async function showTaskDetail(taskId) {
 
 function renderStepItem(task, step) {
   const encodedStepKey = encodeURIComponent(step.stepKey);
+  // HTML \u957f\u56fe\u6b65\u9aa4\u5b8c\u6210\u540e\uff0c\u63d0\u4f9b\u6d4f\u89c8\u5668\u7aef\u201c\u4e0b\u8f7d\u957f\u56fe\u201d\u515c\u5e95\uff08\u670d\u52a1\u5668\u65e0 Chromium \u65f6\u4e5f\u80fd\u51fa\u56fe\uff09
+  const longImageBtn = (step.stepKey === 'html_article' && step.status === 'completed' && step.outputPath)
+    ? `<button class="btn secondary mini" onclick="downloadLongImage('${encodeURIComponent(step.outputPath)}', this)">\u4e0b\u8f7d\u957f\u56fe</button>`
+    : '';
   const actions = task.status === 'processing'
     ? ''
     : `
@@ -916,6 +920,7 @@ function renderStepItem(task, step) {
         <button class="btn secondary mini" ${step.canRunStepOnly ? '' : 'disabled'} onclick="runStepOnly('${task.id}', '${encodedStepKey}')">\u53ea\u6267\u884c\u8fd9\u4e00\u6b65</button>
         <button class="btn primary mini" ${step.canRunStepOnly ? '' : 'disabled'} onclick="forceRerunStep('${task.id}', '${encodedStepKey}')">\u5f3a\u5236\u91cd\u8dd1\u8fd9\u4e00\u6b65</button>
         <button class="btn secondary mini" ${step.canResumeFromHere ? '' : 'disabled'} onclick="branchFromStep('${task.id}', '${encodedStepKey}')">\u4ece\u8fd9\u4e00\u6b65\u5206\u652f</button>
+        ${longImageBtn}
       </div>
     `;
 
@@ -971,6 +976,102 @@ async function forceRerunStep(taskId, encodedStepKey) {
 
 async function branchFromStep(taskId, encodedStepKey) {
   await branchTask(taskId, decodeURIComponent(encodedStepKey));
+}
+
+// 把 upload 下的绝对路径转成 /files 静态 URL（同源，可直接喂 iframe）
+function toFilesUrl(absPath) {
+  const norm = String(absPath || '').replace(/\\/g, '/');
+  const idx = norm.toLowerCase().lastIndexOf('/upload/');
+  if (idx < 0) return null;
+  const rel = norm.slice(idx + '/upload/'.length);
+  return '/files/' + rel.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+}
+
+// 懒加载本地 html2canvas（服务器 /vendor 提供，离线可用）
+let _html2canvasPromise = null;
+function ensureHtml2canvas() {
+  if (window.html2canvas) return Promise.resolve(window.html2canvas);
+  if (_html2canvasPromise) return _html2canvasPromise;
+  _html2canvasPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = '/vendor/html2canvas/html2canvas.min.js';
+    s.onload = () => resolve(window.html2canvas);
+    s.onerror = () => { _html2canvasPromise = null; reject(new Error('html2canvas 加载失败（服务器需 npm install）')); };
+    document.head.appendChild(s);
+  });
+  return _html2canvasPromise;
+}
+
+// 浏览器端把「HTML长图」页面渲染成 PNG 长图并下载（服务器无 Chromium 时的兜底）
+async function downloadLongImage(encodedPath, btn) {
+  const abs = decodeURIComponent(encodedPath);
+  const url = toFilesUrl(abs);
+  if (!url) {
+    showNotification('无法定位 HTML 文件地址', 'error');
+    return;
+  }
+
+  const original = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '生成中...'; }
+
+  let iframe;
+  try {
+    const html2canvas = await ensureHtml2canvas();
+
+    iframe = document.createElement('iframe');
+    iframe.style.cssText = 'position:fixed;left:-99999px;top:0;width:860px;height:1200px;border:0;background:#fff;';
+    document.body.appendChild(iframe);
+    await new Promise((res, rej) => {
+      iframe.onload = () => res();
+      iframe.onerror = () => rej(new Error('HTML 页面加载失败'));
+      iframe.src = url;
+    });
+
+    const idoc = iframe.contentDocument;
+    if (idoc.fonts && idoc.fonts.ready) {
+      try { await idoc.fonts.ready; } catch (_) { /* ignore */ }
+    }
+    await new Promise((r) => setTimeout(r, 300));
+
+    const fullHeight = Math.max(idoc.body.scrollHeight, idoc.documentElement.scrollHeight);
+    iframe.style.height = `${fullHeight}px`;
+
+    const canvas = await html2canvas(idoc.body, {
+      width: 860,
+      windowWidth: 860,
+      height: fullHeight,
+      windowHeight: fullHeight,
+      scale: 2,
+      backgroundColor: '#ffffff',
+      useCORS: true,
+      logging: false
+    });
+
+    await new Promise((resolve) => {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showNotification('长图导出失败', 'error');
+          resolve();
+          return;
+        }
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        const base = abs.replace(/\\/g, '/').split('/').pop().replace(/\.html?$/i, '');
+        link.download = `${base || 'HTML长图'}.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+        showNotification('长图已导出', 'success');
+        resolve();
+      }, 'image/png');
+    });
+  } catch (err) {
+    showNotification(`下载长图失败: ${err.message}`, 'error');
+  } finally {
+    if (iframe) iframe.remove();
+    if (btn) { btn.disabled = false; btn.textContent = original || '下载长图'; }
+  }
 }
 
 async function showFiles(taskId) {
