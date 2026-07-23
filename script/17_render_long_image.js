@@ -21,6 +21,21 @@ const toFileUrl = (absPath) => {
   return `file://${encodeURI(p)}`;
 };
 
+// 优先用本地 HTTP 加载（http://127.0.0.1:端口/files/<rel>）：
+// 本进程内就跑着 Express，/files 静态已挂载 upload 目录。
+// snap 版 Chromium 受 AppArmor 限制读不了 /www 下的文件，但能访问 localhost，
+// 走 HTTP 即可绕开文件沙盒；拿不到相对路径时回退 file://（如独立 CLI、非 upload 路径）。
+const resolvePageUrl = (absPath) => {
+  const norm = String(absPath || '').replace(/\\/g, '/');
+  const idx = norm.toLowerCase().lastIndexOf('/upload/');
+  if (idx >= 0) {
+    const rel = norm.slice(idx + '/upload/'.length).split('/').filter(Boolean).map(encodeURIComponent).join('/');
+    const port = (config.server && config.server.port) || 3000;
+    return `http://127.0.0.1:${port}/files/${rel}`;
+  }
+  return toFileUrl(absPath);
+};
+
 const renderHtmlToImage = async (htmlPath, outputPath, taskId = null) => {
   logger.step('渲染HTML长图', 'start', taskId);
 
@@ -64,8 +79,10 @@ const renderHtmlToImage = async (htmlPath, outputPath, taskId = null) => {
     await page.setViewport({ width: PAGE_WIDTH, height: 1200, deviceScaleFactor: 2 });
 
     // 自包含页面本地加载即可；给外部字体/资源留最多 30s，超时也继续截图
+    const pageUrl = resolvePageUrl(htmlPath);
+    logger.info(`截图加载: ${pageUrl}`, taskId);
     try {
-      await page.goto(toFileUrl(htmlPath), { waitUntil: 'networkidle2', timeout: 30000 });
+      await page.goto(pageUrl, { waitUntil: 'networkidle2', timeout: 30000 });
     } catch (err) {
       logger.warn(`页面加载未达 networkidle（继续截图）: ${err.message}`, taskId);
     }
