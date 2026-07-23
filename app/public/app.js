@@ -41,12 +41,14 @@ const OPTIONAL_STEPS = [
   { key: 'timeline', name: '生成时间轴', skipKeys: ['timeline_parts', 'timeline_merge'] },
   { key: 'clips', name: '短视频打点', skipKeys: ['clips_parts', 'clips_merge'] },
   { key: 'short_subtitle', name: '短视频逐字稿 (≤16字/行)' },
-  { key: 'denoise_audio', name: '音频降噪 (给人听，较慢，与后续步骤并行)' }
+  { key: 'denoise_audio', name: '音频降噪 (给人听，较慢，与后续步骤并行)' },
+  // 默认不勾选：需先在设置页给「HTML长图」绑定文本模型，否则勾选会导致工作流校验失败
+  { key: 'html_article', name: 'HTML长图 (公众号长图网页·需公众号文章2·需绑定HTML长图模型)', requires: 'article2', defaultOff: true }
 ];
 
-// 记忆上一次的步骤选择；首次默认全部勾选（含生图文章）
+// 记忆上一次的步骤选择；首次默认勾选除 defaultOff 外的所有可选步骤
 const STEP_STORAGE_KEY = 'liveflow_selected_steps';
-const DEFAULT_CHECKED_STEPS = OPTIONAL_STEPS.map((step) => step.key);
+const DEFAULT_CHECKED_STEPS = OPTIONAL_STEPS.filter((step) => !step.defaultOff).map((step) => step.key);
 
 function getRememberedSteps() {
   try {
@@ -69,7 +71,7 @@ function saveRememberedSteps(keys) {
 const SHORT_VIDEO_SKIP_STEPS = [
   'split_srt', 'merge_srt', 'summary_parts', 'full_transcript', 'summary_merge',
   'clips_parts', 'timeline_parts', 'clips_merge', 'timeline_merge',
-  'article', 'article2', 'image_article', 'denoise_audio', 'cover', 'image_cover'
+  'article', 'article2', 'image_article', 'denoise_audio', 'cover', 'image_cover', 'html_article'
 ];
 
 document.addEventListener('DOMContentLoaded', () => {

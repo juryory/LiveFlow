@@ -409,6 +409,12 @@ function getImageTimeoutMs() {
   return Math.max(timeout, 120000);
 }
 
+// 输出 token 上限：允许调用方按任务覆盖（如 HTML 长图需要远大于默认 4096）
+function resolveMaxTokens(options = {}) {
+  const override = Number(options.maxTokens);
+  return Number.isFinite(override) && override > 0 ? override : config.ai.maxTokens;
+}
+
 function normalizeStreamText(content) {
   if (!content) return '';
   if (typeof content === 'string') return content;
@@ -482,7 +488,7 @@ async function invokeOpenAITextStream(source, modelId, finalPrompt, content, opt
       ],
       temperature: config.ai.temperature,
       top_p: config.ai.topP,
-      max_tokens: config.ai.maxTokens
+      max_tokens: resolveMaxTokens(options)
     }, {
       headers: getOpenAIHeaders(source),
       timeout: getTextTimeoutMs(),
@@ -517,7 +523,7 @@ async function invokeAnthropicTextStream(source, modelId, finalPrompt, content, 
       system: finalPrompt,
       stream: true,
       messages: [{ role: 'user', content }],
-      max_tokens: config.ai.maxTokens
+      max_tokens: resolveMaxTokens(options)
     }, {
       headers: getAnthropicHeaders(source),
       timeout: getTextTimeoutMs(),
@@ -559,7 +565,7 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
       model: modelId,
       system: finalPrompt,
       messages: [{ role: 'user', content }],
-      max_tokens: config.ai.maxTokens
+      max_tokens: resolveMaxTokens(options)
     }, {
       headers: getAnthropicHeaders(source),
       timeout: getTextTimeoutMs(),
@@ -585,7 +591,7 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
       generationConfig: {
         temperature: config.ai.temperature,
         topP: config.ai.topP,
-        maxOutputTokens: config.ai.maxTokens
+        maxOutputTokens: resolveMaxTokens(options)
       }
     }, {
       headers: { 'Content-Type': 'application/json' },
@@ -608,7 +614,7 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
     ],
     temperature: config.ai.temperature,
     top_p: config.ai.topP,
-    max_tokens: config.ai.maxTokens
+    max_tokens: resolveMaxTokens(options)
   }, {
     headers: getOpenAIHeaders(source),
     timeout: getTextTimeoutMs(),

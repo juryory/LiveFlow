@@ -30,6 +30,7 @@ const genTimeline = require('./11_gen_timeline');
 const genClips = require('./12_gen_clips');
 const renderHtml = require('./13_render_html');
 const genShortSubtitle = require('./15_gen_short_subtitle');
+const genHtmlArticle = require('./16_gen_html_article');
 
 let dbInitialized = false;
 
@@ -54,7 +55,9 @@ const WORKFLOW_STEPS = [
   { key: 'denoise_audio', order: 16, name: '音频降噪', soft: true },
   // 配图为图片生成，中转/网关偶发超时(524)不应拖垮已完成的文本产物，故设为软失败
   { key: 'cover', order: 17, name: '生成配图', taskKey: 'cover', soft: true },
-  { key: 'image_cover', order: 18, name: '生成生图文章配图', taskKey: 'cover', soft: true }
+  { key: 'image_cover', order: 18, name: '生成生图文章配图', taskKey: 'cover', soft: true },
+  // HTML 长图：以公众号文章2 为素材、参照参考网页风格生成单文件 HTML；软失败不阻断
+  { key: 'html_article', order: 19, name: '生成HTML长图', taskKey: 'htmlArticle', soft: true }
 ];
 
 const STEP_KEY_MAP = new Map(WORKFLOW_STEPS.map((step) => [step.key, step]));
@@ -172,6 +175,7 @@ class Workflow {
     this.article2Path = path.join(this.workDir, `${this.videoName}-公众号文章2.md`);
     this.article2HtmlPath = path.join(this.workDir, `${this.videoName}-公众号文章2.html`);
     this.imageArticlePath = path.join(this.workDir, `${this.videoName}-生图文章.md`);
+    this.htmlArticlePath = path.join(this.workDir, `${this.videoName}-HTML长图.html`);
     this.denoiseAudioPath = path.join(this.workDir, `${this.videoName}-降噪.mp3`);
     this.coverPath = path.join(this.workDir, `${this.videoName}-公众号配图.jpg`);
     this.imageCoverPath = path.join(this.workDir, `${this.videoName}-生图文章配图.jpg`);
@@ -315,6 +319,12 @@ class Workflow {
       this.imageCoverPath = rows.get('image_cover').output_path;
     } else if (fileExists(artifactState.imageCoverPath)) {
       this.imageCoverPath = artifactState.imageCoverPath;
+    }
+
+    if (fileExists(rows.get('html_article')?.output_path)) {
+      this.htmlArticlePath = rows.get('html_article').output_path;
+    } else if (fileExists(artifactState.htmlArticlePath)) {
+      this.htmlArticlePath = artifactState.htmlArticlePath;
     }
 
     if (dirExists(rows.get('timeline_parts')?.output_path)) {
@@ -470,6 +480,8 @@ class Workflow {
         return [this.coverPath];
       case 'image_cover':
         return [this.imageCoverPath];
+      case 'html_article':
+        return [this.htmlArticlePath];
       case 'timeline_parts':
         return [this.timelineDir];
       case 'timeline_merge':
@@ -545,6 +557,8 @@ class Workflow {
         return [{ label: '公众号文章2', type: 'file', value: this.article2Path }];
       case 'image_cover':
         return [{ label: '生图文章', type: 'file', value: this.imageArticlePath }];
+      case 'html_article':
+        return [{ label: '公众号文章2', type: 'file', value: this.article2Path }];
       case 'timeline_parts':
       case 'clips_parts':
         return [
@@ -592,6 +606,8 @@ class Workflow {
         return [this.coverPath];
       case 'image_cover':
         return [this.imageCoverPath];
+      case 'html_article':
+        return [this.htmlArticlePath].filter(Boolean);
       case 'timeline_parts':
         return [this.timelineDir];
       case 'timeline_merge':
@@ -645,6 +661,7 @@ class Workflow {
       denoiseAudioPath: fileExists(this.denoiseAudioPath) ? this.denoiseAudioPath : null,
       coverPath: fileExists(this.coverPath) ? this.coverPath : null,
       imageCoverPath: fileExists(this.imageCoverPath) ? this.imageCoverPath : null,
+      htmlArticlePath: fileExists(this.htmlArticlePath) ? this.htmlArticlePath : null,
       timelineDir: dirExists(this.timelineDir) ? this.timelineDir : null,
       timelinePath: fileExists(this.timelinePath) ? this.timelinePath : null,
       clipsDir: dirExists(this.clipsDir) ? this.clipsDir : null,
@@ -840,6 +857,17 @@ class Workflow {
         return {
           outputPath: this.imageCoverPath,
           outputPaths: [this.imageCoverPath]
+        };
+      }
+      case 'html_article': {
+        if (!fileExists(this.article2Path)) {
+          throw new Error('缺少公众号文章2文件，无法生成 HTML 长图');
+        }
+        await genHtmlArticle.generateHtmlArticle(this.article2Path, this.htmlArticlePath, this.taskId);
+        await this.uploadOutputToCos(this.htmlArticlePath, stepKey);
+        return {
+          outputPath: this.htmlArticlePath,
+          outputPaths: [this.htmlArticlePath]
         };
       }
       case 'timeline_parts':

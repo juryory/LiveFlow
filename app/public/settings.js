@@ -24,6 +24,7 @@ const TASK_DEFINITIONS = [
   { key: 'article', label: '公众号文章1', capability: 'text' },
   { key: 'article2', label: '公众号文章2', capability: 'text' },
   { key: 'imageArticle', label: '生图文章', capability: 'text' },
+  { key: 'htmlArticle', label: 'HTML长图', capability: 'text' },
   { key: 'cover', label: '配图生成', capability: 'image' }
 ];
 

@@ -28,7 +28,8 @@ const WORKFLOW_STEP_KEYS = [
   'image_article',
   'denoise_audio',
   'cover',
-  'image_cover'
+  'image_cover',
+  'html_article'
 ];
 
 const LEGACY_STEP_KEYS_TO_DROP = ['clips', 'timeline'];
@@ -161,6 +162,7 @@ function stepKeyFromRecord(step) {
     ['image_article', ['imagearticle']],
     ['denoise_audio', ['denoise_audio', 'denoise', '音频降噪', '降噪']],
     ['image_cover', ['image_cover', 'imagecover', '生图文章配图']],
+    ['html_article', ['html_article', 'htmlarticle', 'html长图']],
     ['cover', ['cover']],
     ['clips_parts', ['clips_parts']],
     ['clips_merge', ['clips_merge', 'mergeclips']],
