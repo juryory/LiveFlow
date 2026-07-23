@@ -47,14 +47,15 @@ const renderHtmlToImage = async (htmlPath, outputPath, taskId = null) => {
 
   const browser = await puppeteer.launch({
     executablePath: execPath,
-    headless: 'new',
+    // puppeteer v24：true 即新版 headless；不用已废弃的 'new'
+    headless: true,
     // N150/低内存服务器：禁沙盒/共享内存/GPU，避免崩溃
+    // 缩放交给 setViewport 的 deviceScaleFactor，不在此处 --force-device-scale-factor（否则叠加）
     args: [
       '--no-sandbox',
       '--disable-setuid-sandbox',
       '--disable-dev-shm-usage',
-      '--disable-gpu',
-      '--force-device-scale-factor=2'
+      '--disable-gpu'
     ]
   });
 
