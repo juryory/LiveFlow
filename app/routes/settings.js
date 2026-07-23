@@ -490,6 +490,15 @@ router.post('/settings/test-chrome', (req, res) => {
   if (!chromePath) {
     return res.status(400).json({ success: false, error: '请先填写 Chrome/Chromium 路径' });
   }
+  // snap 版浏览器无法从 systemd 服务进程（如宝塔 bt.service）启动，提前拦下
+  if (/(^|\/)snap\//i.test(chromePath)) {
+    return res.status(400).json({
+      success: false,
+      error: 'snap 版 Chromium 无法从后台服务启动（snap cgroup 限制），请改用独立版 Chrome：'
+        + 'PUPPETEER_DOWNLOAD_BASE_URL=https://cdn.npmmirror.com/binaries/chrome-for-testing '
+        + 'npx @puppeteer/browsers install chrome@stable，再填入打印出的绝对路径'
+    });
+  }
 
   execFile(chromePath, ['--version'], { timeout: 8000 }, (err, stdout, stderr) => {
     if (err) {

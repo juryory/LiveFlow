@@ -13,6 +13,8 @@ const logger = require('../utils/logger');
 const { ensureDir } = require('../utils/helpers');
 
 const PAGE_WIDTH = 860;
+// snap 安装的浏览器路径（/snap/bin/xxx、/snap/chromium/...）
+const SNAP_PATH_RE = /(^|\/)snap\//i;
 
 // 把本地文件路径转成 file:// URL（正斜杠），兼容 Windows 盘符
 const toFileUrl = (absPath) => {
@@ -48,6 +50,18 @@ const renderHtmlToImage = async (htmlPath, outputPath, taskId = null) => {
   }
   if (!fs.existsSync(execPath)) {
     throw new Error(`Chrome/Chromium 不存在: ${execPath}`);
+  }
+  // snap 版 Chromium 要求进程处于 snap 自己的 cgroup/会话中，
+  // 从 systemd 服务（如宝塔 bt.service）里启动必定失败：
+  // "/system.slice/bt.service is not a snap cgroup"。这里提前拦下并给出可操作提示。
+  if (SNAP_PATH_RE.test(execPath)) {
+    throw new Error(
+      'snap 版 Chromium 无法从后台服务进程启动（snap cgroup 限制）。'
+      + '请改用独立版 Chrome：cd 项目目录后执行 '
+      + 'PUPPETEER_DOWNLOAD_BASE_URL=https://cdn.npmmirror.com/binaries/chrome-for-testing '
+      + 'npx @puppeteer/browsers install chrome@stable，'
+      + '再把打印出的 chrome 绝对路径填到设置页的 CHROME_PATH'
+    );
   }
 
   // 延迟 require，未安装 puppeteer-core 时给出清晰提示（本步为软失败，不阻断工作流）
