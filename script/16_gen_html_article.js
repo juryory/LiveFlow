@@ -15,22 +15,35 @@ const { ensureDir } = require('../utils/helpers');
 const REFERENCE_HTML_PATH = path.join(__dirname, '..', 'agent', 'HTML参考网页.html');
 
 // 模型有时会把 HTML 包在 ```html ... ``` 代码围栏里，落盘前剥掉，保证是纯 HTML
-const stripCodeFence = (text) => {
-  const s = String(text || '').trim();
-  const fenced = s.match(/^```[a-zA-Z]*\s*\n([\s\S]*?)\n```$/);
-  if (fenced) return fenced[1].trim();
-  return s;
+// 删除平台专有件：x-dc 脚本(<script type="text/x-dc" ...>)、support.js 脚本、
+// <x-dc>/<helmet> 包裹层。参考网页与模型输出都用它清洗。
+const stripPlatformArtifacts = (html) => {
+  return String(html || '')
+    .replace(/<script\b[^>]*\btype=["']text\/x-dc["'][^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<script\b[^>]*x-dc[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<script\b[^>]*support\.js[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<\/?x-dc\b[^>]*>/gi, '')
+    .replace(/<\/?helmet\b[^>]*>/gi, '');
 };
 
-// 清洗参考网页里的平台专有物（support.js 脚本、<x-dc>/<helmet> 包裹层），
-// 只保留对风格有意义的结构与内联样式，避免模型把这些无用件照抄进输出。
-const sanitizeReference = (html) => {
-  return String(html || '')
-    .replace(/<script\b[^>]*support\.js[^>]*><\/script>/gi, '')
-    .replace(/<\/?x-dc\b[^>]*>/gi, '')
-    .replace(/<\/?helmet\b[^>]*>/gi, '')
-    .trim();
+// 清洗模型输出为纯 HTML：
+// 1) 若被 ```html ... ``` 围栏包裹，提取围栏内内容（自动丢弃围栏外的杂物，
+//    如模型跟在结尾围栏之后追加的 x-dc 平台脚本）；无成对围栏时删掉孤立的 ``` 行；
+// 2) 再兜底删除任何平台专有脚本/包裹层。
+const cleanHtmlOutput = (text) => {
+  let s = String(text || '').trim();
+  const fenced = s.match(/```(?:html)?[ \t]*\n?([\s\S]*?)\n?```/i);
+  if (fenced) {
+    s = fenced[1].trim();
+  } else {
+    s = s.replace(/^[ \t]*```(?:html)?[ \t]*$/gim, '').trim();
+  }
+  return stripPlatformArtifacts(s).trim();
 };
+
+// 清洗参考网页里的平台专有物，只保留对风格有意义的结构与内联样式，
+// 避免模型把这些无用件照抄进输出。
+const sanitizeReference = (html) => stripPlatformArtifacts(html).trim();
 
 const generateHtmlArticle = async (article2Path, outputPath, taskId = null) => {
   logger.step('生成HTML长图', 'start', taskId);
@@ -70,7 +83,7 @@ const generateHtmlArticle = async (article2Path, outputPath, taskId = null) => {
       taskId
     });
 
-    const cleaned = stripCodeFence(html);
+    const cleaned = cleanHtmlOutput(html);
     if (!cleaned || !/<[a-z!][\s\S]*>/i.test(cleaned)) {
       throw new Error('模型未返回有效 HTML 内容');
     }
