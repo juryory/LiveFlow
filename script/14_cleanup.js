@@ -137,41 +137,27 @@ const cleanup = async (taskId = null) => {
 
 // 命令行调用
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
 
   const onlyLocal = args.includes('--local');
   const onlyCos = args.includes('--cos');
 
   if (onlyLocal) {
-    cleanupLocal()
-      .then(count => {
-        console.log(`删除了 ${count} 个本地目录`);
-        process.exit(0);
-      })
-      .catch(err => {
-        console.error(`错误: ${err.message}`);
-        process.exit(1);
-      });
+    runCli(async () => {
+      const count = await cleanupLocal();
+      console.log(`删除了 ${count} 个本地目录`);
+    });
   } else if (onlyCos) {
-    cleanupCos()
-      .then(count => {
-        console.log(`删除了 ${count} 个COS文件`);
-        process.exit(0);
-      })
-      .catch(err => {
-        console.error(`错误: ${err.message}`);
-        process.exit(1);
-      });
+    runCli(async () => {
+      const count = await cleanupCos();
+      console.log(`删除了 ${count} 个COS文件`);
+    });
   } else {
-    cleanup()
-      .then(result => {
-        console.log('清理结果:', JSON.stringify(result, null, 2));
-        process.exit(0);
-      })
-      .catch(err => {
-        console.error(`错误: ${err.message}`);
-        process.exit(1);
-      });
+    runCli(async () => {
+      const result = await cleanup();
+      console.log('清理结果:', JSON.stringify(result, null, 2));
+    });
   }
 }
 

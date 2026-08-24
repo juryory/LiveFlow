@@ -161,6 +161,7 @@ const mergeAllSrt = (inputDir, outputPath, taskId = null) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 2) {
     console.log('用法: node 05_merge_srt.js <输入目录> <输出目录>');
@@ -172,25 +173,15 @@ if (require.main === module) {
   const outputPath = args[1];
 
   if (args.includes('--all')) {
-    Promise.resolve(mergeAllSrt(inputDir, outputPath))
-      .then((filePath) => {
-        console.log(`合并文件: ${filePath}`);
-        process.exit(0);
-      })
-      .catch((err) => {
-        console.error(`错误: ${err.message}`);
-        process.exit(1);
-      });
+    runCli(async () => {
+      const filePath = await mergeAllSrt(inputDir, outputPath);
+      console.log(`合并文件: ${filePath}`);
+    });
   } else {
-    Promise.resolve(mergeSrt(inputDir, outputPath))
-      .then((files) => {
-        console.log(`已生成 ${files.length} 份合并字幕`);
-        process.exit(0);
-      })
-      .catch((err) => {
-        console.error(`错误: ${err.message}`);
-        process.exit(1);
-      });
+    runCli(async () => {
+      const files = await mergeSrt(inputDir, outputPath);
+      console.log(`已生成 ${files.length} 份合并字幕`);
+    });
   }
 }
 

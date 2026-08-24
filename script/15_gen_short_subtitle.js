@@ -208,6 +208,7 @@ const generateShortSubtitle = (srtPath, outputPath, taskId = null) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 1) {
     console.log('用法: node 15_gen_short_subtitle.js <SRT文件路径> [输出路径]');
@@ -220,14 +221,10 @@ if (require.main === module) {
     `${getBaseName(srtPath)}-短视频字幕.srt`
   );
 
-  try {
+  runCli(async () => {
     generateShortSubtitle(srtPath, outputPath);
     console.log(`短视频字幕: ${outputPath}`);
-    process.exit(0);
-  } catch (err) {
-    console.error(`错误: ${err.message}`);
-    process.exit(1);
-  }
+  });
 }
 
 module.exports = {

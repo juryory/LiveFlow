@@ -15,6 +15,7 @@ const {
 } = require('../utils/helpers');
 const { taskOps, stepOps, initDatabase, settingsOps } = require('../app/database');
 const { settingsStore } = require('../config/settingsStore');
+const { throwIfCancelled, clearCancel, isCancellation } = require('../utils/cancellation');
 const aiConfig = require('../config/ai');
 const uploadCos = require('./02_upload_cos');
 const transcode = require('./01_transcode');
@@ -117,6 +118,10 @@ function calculateProgress(taskId) {
   const completedCount = steps.filter((step) => step.status === 'completed').length;
   return Math.round((completedCount / steps.length) * 100);
 }
+
+// 后台降噪跨 run 存活：主流程失败后任务要能立刻重试，此时降噪往往还在跑。
+// 用模块级表让新一轮 run 认领同一个降噪，既不会重复启动，也不会被重试清掉。
+const denoiseBackgroundTasks = new Map();
 
 function findResumeStepKey(taskId) {
   const steps = stepOps.getByTask(taskId);
@@ -435,6 +440,13 @@ class Workflow {
       }
     }
 
+    // 降噪只依赖原声，排在 order 16 是执行顺序而非依赖关系。从中间步骤重跑时
+    // 不该顺带作废它，否则每次重试都要白跑一遍几十分钟的降噪。
+    // 只有重跑到转码（原声本身要重来）或显式指定重跑降噪时才作废。
+    if (startIndex > getStepIndex('transcode') && !this.forceSteps.includes('denoise_audio')) {
+      keys.delete('denoise_audio');
+    }
+
     return keys;
   }
 
@@ -502,7 +514,14 @@ class Workflow {
   }
 
   invalidateFrom(startIndex) {
-    const stepKeys = Array.from(this.buildInvalidationSet(startIndex));
+    let stepKeys = Array.from(this.buildInvalidationSet(startIndex));
+
+    // 降噪还在后台跑，不能删它的产物、也不能重置它的步骤状态，
+    // 否则正在写盘的任务会被半途作废，且结束时又把状态改回 completed
+    if (denoiseBackgroundTasks.has(this.taskId)) {
+      stepKeys = stepKeys.filter((key) => key !== 'denoise_audio');
+    }
+
     const defs = WORKFLOW_STEPS
       .filter((step) => stepKeys.includes(step.key))
       .sort((left, right) => right.order - left.order);
@@ -920,6 +939,8 @@ class Workflow {
   }
 
   async executeStep(step) {
+    throwIfCancelled(this.taskId);
+
     const row = stepOps.getByTaskKey(this.taskId, step.key);
     if (!row) {
       throw new Error(`缺少步骤记录: ${step.key}`);
@@ -980,6 +1001,12 @@ class Workflow {
       logger.step(step.name, 'complete', this.taskId);
       return result;
     } catch (err) {
+      // 取消不是"失败"，软步骤也不能把它吞掉，否则取消拦不住整条流水线
+      if (isCancellation(err)) {
+        stepOps.fail(row.id, err.message);
+        logger.step(step.name, 'fail', this.taskId);
+        throw err;
+      }
       // 软步骤失败只告警，不把整个工作流判失败，也不 reject 到并行组
       if (step.soft) {
         logger.warn(`软步骤「${step.name}」失败，已忽略（不阻断工作流）: ${err.message}`, this.taskId);
@@ -1042,6 +1069,15 @@ class Workflow {
   // 幂等：仅在原声就绪、步骤在范围内、未跳过、未完成时启动一次。
   maybeStartDenoiseBackground(startIndex, endIndex) {
     if (this.denoiseBgPromise) return;
+
+    // 上一轮 run 甩在后台的降噪还没跑完：认领它，别再起第二个
+    const inflight = denoiseBackgroundTasks.get(this.taskId);
+    if (inflight) {
+      this.denoiseBgPromise = inflight;
+      logger.info('音频降噪: 沿用上一轮的后台任务（仍在进行中）', this.taskId);
+      return;
+    }
+
     const step = getStepByKey('denoise_audio');
     if (!step) return;
     if (step.order < startIndex || step.order > endIndex) return;
@@ -1051,10 +1087,21 @@ class Workflow {
     if (row && row.status === 'completed') return;
     logger.info('音频降噪: 已在后台并行启动（与后续步骤同时进行）', this.taskId);
     // executeStep 对软步骤内部已吞掉异常；这里再兜一层，保证后台任务永不抛出
-    this.denoiseBgPromise = this.executeStep(step).catch((err) => {
-      logger.warn(`音频降噪后台任务异常: ${err.message}`, this.taskId);
-      return null;
-    });
+    const promise = this.executeStep(step)
+      .catch((err) => {
+        logger.warn(`音频降噪后台任务异常: ${err.message}`, this.taskId);
+        return null;
+      })
+      .then((result) => {
+        // 只摘掉自己这份，避免误删后续 run 新起的任务
+        if (denoiseBackgroundTasks.get(this.taskId) === promise) {
+          denoiseBackgroundTasks.delete(this.taskId);
+        }
+        return result;
+      });
+
+    denoiseBackgroundTasks.set(this.taskId, promise);
+    this.denoiseBgPromise = promise;
   }
 
   async executeParallelSteps(steps) {
@@ -1078,6 +1125,8 @@ class Workflow {
   }
 
   async run() {
+    // 清掉上一轮遗留的取消标记，否则重试会被立刻掐断
+    clearCancel(this.taskId);
     await this.init();
 
     const { startIndex, endIndex } = this.resolveRange();
@@ -1101,6 +1150,8 @@ class Workflow {
 
     try {
       for (let index = startIndex; index <= endIndex; index += 1) {
+        throwIfCancelled(this.taskId);
+
         // 原声一就绪就把降噪甩到后台并行跑（不阻塞后续步骤）
         this.maybeStartDenoiseBackground(startIndex, endIndex);
 
@@ -1156,10 +1207,23 @@ class Workflow {
         outputs: this.buildArtifactsSnapshot()
       };
     } catch (err) {
-      // 主流程失败也要收掉后台降噪，避免遗留悬挂进程
+      // 这里不等后台降噪：等它就意味着任务一直停在 processing，
+      // 用户没法立刻重试刚失败的步骤。降噪自己在后台跑完，下一轮 run 会认领它
       if (this.denoiseBgPromise) {
-        try { await this.denoiseBgPromise; } catch (_) { /* 已是软失败，忽略 */ }
+        logger.info('音频降噪仍在后台继续，不阻塞本次收尾', this.taskId);
       }
+
+      if (isCancellation(err)) {
+        logger.warn(`工作流已取消: ${err.message}`, this.taskId);
+        this.syncState({ status: 'failed', runMode: this.mode });
+        return {
+          success: false,
+          status: 'cancelled',
+          error: err.message,
+          workDir: this.workDir
+        };
+      }
+
       logger.error(`工作流失败: ${err.message}`, this.taskId);
       return {
         success: false,
@@ -1167,6 +1231,8 @@ class Workflow {
         error: err.message,
         workDir: this.workDir
       };
+    } finally {
+      clearCancel(this.taskId);
     }
   }
 }
@@ -1228,6 +1294,7 @@ module.exports = {
   getStepByKey,
   getStepIndex,
   findResumeStepKey,
+  Workflow,
   ensureWorkflowState,
   runWorkflow,
   toAbsoluteFolderName

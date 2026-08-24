@@ -131,6 +131,7 @@ const mergeTimeline = (inputDir, outputPath, taskId = null) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   const [first, second, third] = args;
 
@@ -151,29 +152,20 @@ if (require.main === module) {
       process.exit(1);
     }
 
-    try {
+    runCli(async () => {
       const outputFile = mergeTimeline(second, third);
       console.log(`合并时间轴文件: ${outputFile}`);
-      process.exit(0);
-    } catch (err) {
-      console.error(`错误: ${err.message}`);
-      process.exit(1);
-    }
+    });
   } else {
     if (!second) {
       printUsage();
       process.exit(1);
     }
 
-    generateTimelineParts(first, second)
-      .then((files) => {
-        console.log(`已生成 ${files.length} 个分段时间轴文件`);
-        process.exit(0);
-      })
-      .catch((err) => {
-        console.error(`错误: ${err.message}`);
-        process.exit(1);
-      });
+    runCli(async () => {
+      const files = await generateTimelineParts(first, second);
+      console.log(`已生成 ${files.length} 个分段时间轴文件`);
+    });
   }
 }
 

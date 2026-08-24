@@ -134,6 +134,7 @@ const generateCoverFromImageArticle = async (imageArticlePath, outputPath, taskI
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 2) {
     console.log('用法: node 10_gen_cover.js <公众号文章文件> <输出目录>');
@@ -142,25 +143,15 @@ if (require.main === module) {
   }
 
   if (args[0] === '--single') {
-    generateSingleCover(args[1], args[2])
-      .then((filePath) => {
-        console.log(`封面图片: ${filePath}`);
-        process.exit(0);
-      })
-      .catch((err) => {
-        console.error(`错误: ${err.message}`);
-        process.exit(1);
-      });
+    runCli(async () => {
+      const filePath = await generateSingleCover(args[1], args[2]);
+      console.log(`封面图片: ${filePath}`);
+    });
   } else {
-    generateCover(args[0], args[1])
-      .then((files) => {
-        console.log(`已生成 ${files.length} 张配图`);
-        process.exit(0);
-      })
-      .catch((err) => {
-        console.error(`错误: ${err.message}`);
-        process.exit(1);
-      });
+    runCli(async () => {
+      const files = await generateCover(args[0], args[1]);
+      console.log(`已生成 ${files.length} 张配图`);
+    });
   }
 }
 

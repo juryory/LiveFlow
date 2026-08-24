@@ -37,24 +37,17 @@ const mergeSummary = (inputDir, outputPath, taskId = null) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 2) {
     console.log('用法: node 07_merge_summary.js <输入目录> <输出文件>');
     process.exit(1);
   }
 
-  const inputDir = args[0];
-  const outputPath = args[1];
-
-  Promise.resolve(mergeSummary(inputDir, outputPath))
-    .then((filePath) => {
-      console.log(`合并文件: ${filePath}`);
-      process.exit(0);
-    })
-    .catch((err) => {
-      console.error(`错误: ${err.message}`);
-      process.exit(1);
-    });
+  runCli(async () => {
+    const filePath = await mergeSummary(args[0], args[1]);
+    console.log(`合并文件: ${filePath}`);
+  });
 }
 
 module.exports = {

@@ -86,20 +86,17 @@ const renderArticleHtml = (markdownPath, htmlPath, taskId = null) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 2) {
     console.log('用法: node 13_render_html.js <Markdown文件> <HTML输出文件>');
     process.exit(1);
   }
 
-  try {
+  runCli(async () => {
     const result = renderArticleHtml(args[0], args[1]);
     console.log(`HTML 文件: ${result}`);
-    process.exit(0);
-  } catch (err) {
-    console.error(`错误: ${err.message}`);
-    process.exit(1);
-  }
+  });
 }
 
 module.exports = {

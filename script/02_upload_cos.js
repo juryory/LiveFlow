@@ -177,24 +177,19 @@ const deleteFromCos = (cosPath, taskId = null) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 1) {
     console.log('用法: node 02_upload_cos.js <文件路径> [COS路径]');
     process.exit(1);
   }
 
-  const filePath = args[0];
-  const cosPath = args[1] || buildCosObjectKey('manual', path.basename(filePath));
-
-  uploadToCos(filePath, cosPath)
-    .then((url) => {
-      console.log(`文件URL: ${url}`);
-      process.exit(0);
-    })
-    .catch((err) => {
-      console.error(`错误: ${err.message}`);
-      process.exit(1);
-    });
+  runCli(async () => {
+    const filePath = args[0];
+    const cosPath = args[1] || buildCosObjectKey('manual', path.basename(filePath));
+    const url = await uploadToCos(filePath, cosPath);
+    console.log(`文件URL: ${url}`);
+  });
 }
 
 module.exports = {

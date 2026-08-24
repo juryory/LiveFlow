@@ -18,6 +18,7 @@ const logger = require('../../utils/logger');
 const logBus = require('../../utils/logBus');
 const { ensureDir, generateTimestampDir } = require('../../utils/helpers');
 const { sendError } = require('../../utils/httpErrors');
+const { requestCancel } = require('../../utils/cancellation');
 
 const router = express.Router();
 
@@ -295,6 +296,10 @@ router.post('/tasks/:id/cancel', async (req, res) => {
     if (task.status !== 'processing') {
       return res.status(400).json({ error: '\u53ea\u80fd\u53d6\u6d88\u5904\u7406\u4e2d\u7684\u4efb\u52a1' });
     }
+
+    // \u5148\u6253\u53d6\u6d88\u6807\u8bb0\uff0c\u6b63\u5728\u8dd1\u7684\u957f\u5faa\u73af\uff08\u5982 ASR \u8f6e\u8be2\uff09\u4f1a\u5728\u4e0b\u4e00\u4e2a\u68c0\u67e5\u70b9\u9000\u51fa\uff1b
+    // \u53ea\u6539\u6570\u636e\u5e93\u72b6\u6001\u7684\u8bdd\uff0c\u8fdb\u7a0b\u91cc\u7684\u5faa\u73af\u4f1a\u4e00\u76f4\u8f6c\u4e0b\u53bb\u53d8\u6210\u50f5\u5c38\u4efb\u52a1
+    requestCancel(task.id);
 
     taskOps.update(task.id, {
       status: 'failed',

@@ -122,21 +122,17 @@ const generateSummary = async (inputDir, outputDir, taskId = null) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 2) {
     console.log('用法: node 06_gen_summary.js <输入目录> <输出目录>');
     process.exit(1);
   }
 
-  generateSummary(args[0], args[1])
-    .then((files) => {
-      console.log(`已生成 ${files.length} 个总结文件`);
-      process.exit(0);
-    })
-    .catch((err) => {
-      console.error(`错误: ${err.message}`);
-      process.exit(1);
-    });
+  runCli(async () => {
+    const files = await generateSummary(args[0], args[1]);
+    console.log(`已生成 ${files.length} 个总结文件`);
+  });
 }
 
 module.exports = {

@@ -34,7 +34,13 @@ module.exports = {
   // ASR配置
   get asr() {
     return {
-      engineModelType: s.get('ASR_ENGINE_MODEL_TYPE', '16k_zh')
+      engineModelType: s.get('ASR_ENGINE_MODEL_TYPE', '16k_zh'),
+      // 单次 API 请求超时（秒）。SDK 默认不限，请求挂住会让轮询循环静默卡死
+      reqTimeoutSec: parseInt(s.get('ASR_REQ_TIMEOUT_SEC', 30)) || 30,
+      pollIntervalMs: parseInt(s.get('ASR_POLL_INTERVAL_MS', 5000)) || 5000,
+      // 轮询总时长上限，默认 2 小时：与 COS 预签名 URL 的有效期一致，
+      // 超过这个点腾讯云也拉不到音频了，再等没有意义
+      maxWaitMs: parseInt(s.get('ASR_MAX_WAIT_MS', 2 * 60 * 60 * 1000)) || 2 * 60 * 60 * 1000
     };
   },
 

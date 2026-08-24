@@ -33,21 +33,17 @@ const generateImageArticle = async (summaryPath, outputPath, taskId = null) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 2) {
     console.log('用法: node 09_gen_image_article.js <总结文件> <输出文件>');
     process.exit(1);
   }
 
-  generateImageArticle(args[0], args[1])
-    .then((filePath) => {
-      console.log(`生图文章文件: ${filePath}`);
-      process.exit(0);
-    })
-    .catch((err) => {
-      console.error(`错误: ${err.message}`);
-      process.exit(1);
-    });
+  runCli(async () => {
+    const filePath = await generateImageArticle(args[0], args[1]);
+    console.log(`生图文章文件: ${filePath}`);
+  });
 }
 
 module.exports = {

@@ -120,21 +120,17 @@ const splitSrt = (srtPath, outputDir, taskId = null) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 2) {
     console.log('用法: node 04_split_srt.js <SRT文件路径> <输出目录>');
     process.exit(1);
   }
 
-  splitSrt(args[0], args[1])
-    .then((files) => {
-      console.log(`已生成 ${files.length} 个段落`);
-      process.exit(0);
-    })
-    .catch((err) => {
-      console.error(`错误: ${err.message}`);
-      process.exit(1);
-    });
+  runCli(async () => {
+    const files = await splitSrt(args[0], args[1]);
+    console.log(`已生成 ${files.length} 个段落`);
+  });
 }
 
 module.exports = {

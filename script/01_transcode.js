@@ -449,6 +449,7 @@ const getMediaInfo = (inputPath) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 1) {
     console.log('用法: node 01_transcode.js <媒体文件路径> [输出目录]');
@@ -458,15 +459,10 @@ if (require.main === module) {
   const inputPath = args[0];
   const outputDir = args[1] || path.dirname(inputPath);
 
-  transcode(inputPath, outputDir)
-    .then((filePath) => {
-      console.log(`输出文件: ${filePath}`);
-      process.exit(0);
-    })
-    .catch((err) => {
-      console.error(`错误: ${err.message}`);
-      process.exit(1);
-    });
+  runCli(async () => {
+    const filePath = await transcode(inputPath, outputDir);
+    console.log(`输出文件: ${filePath}`);
+  });
 }
 
 module.exports = {

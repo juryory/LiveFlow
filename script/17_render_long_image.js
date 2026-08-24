@@ -119,14 +119,16 @@ const renderHtmlToImage = async (htmlPath, outputPath, taskId = null) => {
 };
 
 if (require.main === module) {
+  const { runCli } = require('../utils/cliBootstrap');
   const args = process.argv.slice(2);
   if (args.length < 2) {
     console.log('用法: node 17_render_long_image.js <HTML文件> <PNG输出文件>');
     process.exit(1);
   }
-  renderHtmlToImage(args[0], args[1])
-    .then((p) => { console.log(`长图: ${p}`); process.exit(0); })
-    .catch((err) => { console.error(`错误: ${err.message}`); process.exit(1); });
+  runCli(async () => {
+    const imagePath = await renderHtmlToImage(args[0], args[1]);
+    console.log(`长图: ${imagePath}`);
+  });
 }
 
 module.exports = {

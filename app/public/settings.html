@@ -206,6 +206,23 @@
         <input type="text" id="ASR_ENGINE_MODEL_TYPE" placeholder="16k_zh">
         <p class="hint">常见值：16k_zh、16k_en</p>
       </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="ASR_REQ_TIMEOUT_SEC">请求超时（秒）</label>
+          <input type="number" id="ASR_REQ_TIMEOUT_SEC" placeholder="30" min="5">
+          <p class="hint">单次 API 请求的超时时间，防止请求挂住导致轮询静默卡死</p>
+        </div>
+        <div class="form-group">
+          <label for="ASR_POLL_INTERVAL_MS">轮询间隔（毫秒）</label>
+          <input type="number" id="ASR_POLL_INTERVAL_MS" placeholder="5000" min="1000">
+          <p class="hint">查询识别结果的间隔</p>
+        </div>
+        <div class="form-group">
+          <label for="ASR_MAX_WAIT_MS">最长等待（毫秒）</label>
+          <input type="number" id="ASR_MAX_WAIT_MS" placeholder="7200000" min="60000">
+          <p class="hint">超过则判失败。默认 2 小时，与 COS 预签名 URL 有效期一致；长音频排队慢属正常，不要调太小</p>
+        </div>
+      </div>
       <div class="inline-actions">
         <button class="btn secondary btn-sm" type="button" onclick="testAsrConfig()">测试 ASR</button>
       </div>
