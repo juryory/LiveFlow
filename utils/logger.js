@@ -4,9 +4,10 @@
 
 const fs = require('fs');
 const path = require('path');
+const managed=require('../app/canvas/managed');
 const logBus = require('./logBus');
 
-const LOG_DIR = path.join(__dirname, '..', 'logs');
+const LOG_DIR = require('../config/runtime').runtime().logDir;
 const LOG_RETENTION_DAYS = Math.max(
   1,
   parseInt(process.env.LOG_RETENTION_DAYS, 10) || 14
@@ -50,6 +51,7 @@ function pruneOldLogs() {
 }
 
 function formatMessage(level, message, taskId = null) {
+  message=managed.redact(message);
   const timestamp = getTimestamp();
   const taskPrefix = taskId ? `[${String(taskId).substring(0, 8)}] ` : '';
   return `[${timestamp}] [${level.padEnd(6)}] ${taskPrefix}${message}`;
@@ -113,10 +115,11 @@ const logger = {
     }
   },
 
-  progress(stepName, progress, taskId = null, detail = '') {
-    const normalizedProgress = Math.max(0, Math.min(100, Number(progress) || 0));
+  progress(stepName, progress, taskId = null, detail = '', metadata = {}) {
+    const normalizedProgress = progress === null ? null : Math.max(0, Math.min(100, Number(progress) || 0));
     if (taskId) {
       logBus.emit(taskId, {
+        ...metadata,
         type: 'progress',
         stepName,
         progress: normalizedProgress,
@@ -146,7 +149,7 @@ const logger = {
   },
 
   streamChunk(chunk, taskId = null) {
-    if (!chunk) return;
+    if (!chunk || managed.policy()) return;
     process.stdout.write(`\x1b[34m${chunk}\x1b[0m`);
     writeStreamToFile(chunk);
     if (taskId) logBus.emit(taskId, { type: 'stream_chunk', chunk });

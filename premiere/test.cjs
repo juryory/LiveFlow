@@ -1,0 +1,33 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const list=(arr,k='numItems')=>Object.assign(arr,{[k]:arr.length});
+function clip(name,on=false){
+ return {name,projectItem:{isOffline:()=>false},setSelected(x){on=!!x},isSelected(){return on}};
+}
+const track=(name,clips)=>({name,clips:list(clips)});
+const speech=track('原声',[clip('发言1'),clip('发言2')]),music=track('音乐',[clip('bgm',true)]),picture=track('画面',[clip('原片',true)]);
+const s={sequenceID:'100',name:'01 原声 测试',audioTracks:list([speech,music],'numTracks'),videoTracks:list([picture],'numTracks')};
+const p={name:'测试',rootItem:{children:list([])},activeSequence:s,sequences:list([s],'numSequences')};
+const sandbox={app:{project:p},File:function(name){this.name=this.fsName=name;this.exists=true;},Sequence:{CAPTION_FORMAT_SUBTITLE:0},ProjectItemType:{BIN:2}};
+vm.runInNewContext(fs.readFileSync(__dirname+'/com.liveflow.panel/host/liveflow.jsx','utf8'),sandbox);
+const run=(...args)=>sandbox.LiveFlowPanel.run(...args.map(encodeURIComponent)).split('|').map(decodeURIComponent);
+assert.equal(run('state')[3],s.name);
+assert.equal(run('select','999','0')[0],'error');
+assert.equal(run('select','100','9')[0],'error');
+assert(music.clips[0].isSelected());
+assert.deepEqual(run('select','100','0'),['ok','2']);
+assert(!music.clips[0].isSelected()&&!picture.clips[0].isSelected());
+assert(speech.clips.every(c=>c.isSelected()));
+speech.isLocked=()=>true;
+assert.equal(run('select','100','0')[0],'error');
+speech.isLocked=()=>false;
+speech.clips[0].projectItem.isOffline=()=>true;
+assert.equal(run('select','100','0')[0],'error');
+speech.clips[0].projectItem.isOffline=()=>false;
+speech.clips[0].disabled=true;
+assert.deepEqual(run('select','100','0'),['ok','1']);
+p.importFiles=([path])=>{p.rootItem.children=list([{getMediaPath:()=>path}]);return true};
+s.createCaptionTrack=(item,offset,type)=>item.getMediaPath()==='D:/素材/01.srt'&&offset===0&&type===undefined;
+assert.equal(run('caption','100','D:/素材/01.srt')[0],'ok');
+assert.equal(run('import','test.mp4')[0],'error');
+assert.equal(run('import','01.xml')[0],'ok');
+console.log('Host mock passed');

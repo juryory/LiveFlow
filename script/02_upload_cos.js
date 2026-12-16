@@ -7,17 +7,22 @@ const fs = require('fs');
 const COS = require('cos-nodejs-sdk-v5');
 const config = require('../config');
 const logger = require('../utils/logger');
+const {requireCosConfiguration} = require('../utils/cosConfiguration');
 
 const COS_ROOT_PREFIX = 'liveworkflow/upload';
 
 let cosClient = null;
+let clientCredentials = null;
 
 const getCosClient = () => {
-  if (!cosClient) {
+  const secretId = String(config.tencent.secretId || '').trim();
+  const secretKey = String(config.tencent.secretKey || '').trim();
+  if (!cosClient || clientCredentials?.secretId !== secretId || clientCredentials?.secretKey !== secretKey) {
     cosClient = new COS({
-      SecretId: config.tencent.secretId,
-      SecretKey: config.tencent.secretKey
+      SecretId: secretId,
+      SecretKey: secretKey
     });
+    clientCredentials = {secretId, secretKey};
   }
 
   return cosClient;
@@ -54,9 +59,8 @@ const getSignedCosUrl = (bucket, region, key) => {
  */
 const uploadToCos = (filePath, cosPath, taskId = null, onProgress = null) => {
   return new Promise((resolve, reject) => {
+    const {bucket, region} = requireCosConfiguration();
     const cos = getCosClient();
-    const bucket = config.cos.bucket;
-    const region = config.cos.region;
 
     logger.step('上传COS', 'start', taskId);
     logger.info(`上传文件: ${filePath}`, taskId);
@@ -94,9 +98,9 @@ const uploadToCos = (filePath, cosPath, taskId = null, onProgress = null) => {
   });
 };
 
-const uploadAudio = (audioPath, timestamp, taskId = null) => {
+const uploadAudio = (audioPath, timestamp, taskId = null, rootPrefix = COS_ROOT_PREFIX) => {
   const fileName = path.basename(audioPath);
-  const cosPath = buildCosObjectKey(timestamp, fileName);
+  const cosPath = path.posix.join(require('../utils/cosPath').normalizeCosPrefix(rootPrefix), timestamp, fileName);
   return uploadToCos(audioPath, cosPath, taskId);
 };
 
@@ -108,9 +112,8 @@ const uploadGeneratedFile = (filePath, timestamp, taskId = null) => {
 
 const downloadFromCos = (cosPath, localPath, taskId = null) => {
   return new Promise((resolve, reject) => {
+    const {bucket, region} = requireCosConfiguration();
     const cos = getCosClient();
-    const bucket = config.cos.bucket;
-    const region = config.cos.region;
 
     logger.step('下载COS', 'start', taskId);
     logger.info(`下载文件: ${cosPath}`, taskId);
@@ -137,9 +140,8 @@ const downloadFromCos = (cosPath, localPath, taskId = null) => {
 };
 
 const listCosFiles = async (prefix = COS_ROOT_PREFIX) => {
+  const {bucket, region} = requireCosConfiguration();
   const cos = getCosClient();
-  const bucket = config.cos.bucket;
-  const region = config.cos.region;
 
   return new Promise((resolve, reject) => {
     cos.getBucket({
@@ -155,9 +157,8 @@ const listCosFiles = async (prefix = COS_ROOT_PREFIX) => {
 
 const deleteFromCos = (cosPath, taskId = null) => {
   return new Promise((resolve, reject) => {
+    const {bucket, region} = requireCosConfiguration();
     const cos = getCosClient();
-    const bucket = config.cos.bucket;
-    const region = config.cos.region;
 
     cos.deleteObject({
       Bucket: bucket,

@@ -1,0 +1,23 @@
+.upload-list{position:fixed;z-index:32;bottom:84px;right:18px;width:min(340px,calc(100vw - 36px));border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 32px #0002;background:var(--bg);color:var(--ink)}
+.upload-list header,.upload-list header button{display:flex;align-items:center;gap:10px;font-size:13px}
+.upload-list header{padding:0 14px}
+.upload-list header button:first-child{flex:1;justify-content:flex-start;padding:14px 0}
+.upload-list header span{color:var(--accent)}
+.upload-list header small{color:var(--muted)}
+.upload-list header button:first-child svg{margin-left:auto}
+.upload-body{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;max-height:48vh;overflow:auto;padding:0 10px 10px}
+.upload-item{padding:11px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:9px}
+.upload-heading{display:flex;align-items:center;gap:7px;margin-bottom:10px;color:var(--accent)}
+.upload-heading strong{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:500;color:var(--ink)}
+.upload-heading button{padding:0;color:var(--muted)}
+.upload-meter{height:4px;border-radius:6px;background:var(--soft);overflow:hidden}
+.upload-meter>span{display:block;height:100%;background:var(--accent);transition:width 120ms ease}
+.upload-numbers{display:flex;justify-content:space-between;margin-top:7px;color:var(--muted);font-variant-numeric:tabular-nums;font-size:11px}
+.upload-numbers strong{color:var(--ink);font-weight:500}
+.upload-state{display:flex;align-items:center;gap:5px;margin-top:6px;font-size:11px;color:var(--muted);line-height:1.6}
+.upload-state>span:last-child:not(:first-child){margin-left:auto}
+.upload-completed .upload-heading>svg:last-child{color:var(--status-completed)}
+.upload-completed .upload-meter>span{background:var(--status-completed)}
+.upload-cancelled{opacity:.65}
+.upload-error{font-size:9px;color:var(--accent);margin:6px 0 0;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){.upload-meter>span{transition:none}}

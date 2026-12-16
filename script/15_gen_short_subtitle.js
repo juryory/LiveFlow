@@ -180,7 +180,7 @@ const generateSrtContent = (items) => {
  * @param {string|null} taskId
  * @returns {string}
  */
-const generateShortSubtitle = (srtPath, outputPath, taskId = null) => {
+const generateShortSubtitle = (srtPath, outputPath, taskId = null, options = {}) => {
   logger.step('短视频逐字稿', 'start', taskId);
 
   if (!fs.existsSync(srtPath)) {
@@ -194,7 +194,9 @@ const generateShortSubtitle = (srtPath, outputPath, taskId = null) => {
     throw new Error('字幕文件为空');
   }
 
-  const split = splitSubtitles(subtitles);
+  const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS;
+  if (!Number.isInteger(maxChars) || maxChars < 4 || maxChars > 80) throw new Error('每行最多字数必须是 4 至 80 的整数');
+  const split = splitSubtitles(subtitles, maxChars);
   if (split.length === 0) {
     throw new Error('软切后未产生任何字幕');
   }

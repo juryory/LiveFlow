@@ -1,0 +1,237 @@
+{
+  "format": "liveflow-workflow",
+  "version": 1,
+  "name": "直播智能打点 · 本机 PR 粗剪",
+  "note": "完整字幕经观点提取与完整度评级生成观点库，再按观点海选。仅包含处理节点、节点间连线和参数；素材与附件需重新上传并连接。",
+  "graph": {
+    "nodes": [
+      {
+        "id": "live-transcode",
+        "kind": "script",
+        "position": {
+          "x": 400,
+          "y": 480
+        },
+        "data": {
+          "label": "转码为音频",
+          "scriptKey": "transcode",
+          "parameters": {
+            "outputFormat": "mp3"
+          }
+        }
+      },
+      {
+        "id": "live-asr",
+        "kind": "script",
+        "position": {
+          "x": 760,
+          "y": 480
+        },
+        "data": {
+          "label": "腾讯云语音识别 · 大模型 2.0",
+          "scriptKey": "asr",
+          "parameters": {
+            "provider": "tencent",
+            "engineModelType": "16k_zh_en_2.0",
+            "diarization": "yes",
+            "speakerCount": 0
+          }
+        }
+      },
+      {
+        "id": "cut_units",
+        "kind": "script",
+        "position": {
+          "x": 1120,
+          "y": 480
+        },
+        "data": {
+          "scriptKey": "cut_units",
+          "label": "观点提取与完整度评级",
+          "parameters": {
+            "modelTask": "cutUnits",
+            "window": 32768,
+            "concurrency": 2,
+            "singleSpeaker": "yes"
+          }
+        }
+      },
+      {
+        "id": "live-prompt-clips",
+        "kind": "script",
+        "position": {
+          "x": 1480,
+          "y": 60
+        },
+        "data": {
+          "label": "财经海选 · 提示词",
+          "scriptKey": "text_input",
+          "parameters": {
+            "text": "「直播切片内容筛选」说明书（财经金融方向）\r\n在抖音平台上，有一类高效吸引观众的短视频，它们来源于直播节目，通过对直播内容的精准筛选与剪辑，提炼出信息密度高、节奏快、观点鲜明的内容片段。这类视频被称为“直播切片”。\r\n\r\n直播切片需要对原始直播素材进行深度理解与内容提炼，挑选出其中最有吸引力、最具传播性的片段，加以剪辑与包装，制作成短视频。其核心目标是：用强信息+强情绪+强观点，提升完播率、点赞率与转发率。\r\n\r\n直播切片的选题逻辑\r\n优质直播切片的选题往往符合以下特征：\r\n\r\n高冲突 / 高反差 / 高观点输出\r\n如：行业内幕、逆市场认知、金钱逻辑冲突、权威质疑、情绪爆发等。\r\n具象化的财经场景 / 典型问题的解决方案\r\n如：普通人如何配置资产？现在还能不能买房？什么样的公司估值会暴涨？\r\n关键知识点或方法论的浓缩表达\r\n如：“识别假独角兽的三个信号”、“散户永远不知道的大资金博弈逻辑”。\r\n某个观众情绪触发点的集中引爆\r\n如：“你之所以月薪不过万，是因为你搞不懂债务和资产的本质差别。”\r\n切片内容结构建议\r\n1. 开头：留存引爆（3秒内必须打中观众）\r\n直播切片的视频开头是最关键的三秒，必须激发观众的停留动机。以下是常见策略：\r\n\r\n类型\t策略说明\t示例\r\n认知颠覆型\t观点出格、打破常识\t“散户不是赚不到钱，是根本不该进股市。”\r\n情境设问型\t直击观众焦虑、疑问\t“你知道年入50万的人是怎么理财的吗？”\r\n吊胃口型\t暗示内幕、结果反转\t“你以为他靠炒股发财？其实是反着买才赢的。”\r\n情绪宣泄型\t借助主持人激烈语气或情绪表达\t“这家公司简直在裸泳！连底裤都没了！”\r\n2. 主体：浓缩干货 + 情绪波动\r\n剪辑的主体部分应该围绕一个核心主题展开，有逻辑、有层次，语言要具象有力、情绪饱满。需要满足：\r\n\r\n至少输出一个观点或方法论\r\n有故事感或案例铺垫（即便是1句话的典型场景）\r\n有反常识或深度金句\r\n情绪有起伏、剪辑节奏快，不留空\r\n3. 标题：诱人点击但不过度营销\r\n标题要简洁直击主题，引发兴趣，但避免浮夸或虚假承诺，常见格式包括：\r\n\r\n【为什么/如何】+ 热门话题\r\n例：为什么现在最赚钱的反而是“不赚钱”的公司？\r\n【X种错误/规律/方法】\r\n例：3个信号告诉你，这家公司快要暴雷了\r\n【谁+做了什么+结果如何】\r\n例：一个90后，靠做财报分析，年薪翻了5倍\r\n总体要求\r\n财经金融直播切片必须“快、准、狠”，不能有冗余铺垫\r\n所有内容必须使用通俗易懂的语言，尽量避免术语堆叠\r\n不出现具体人名或品牌（除非具有广泛共识）\r\n不含诱导炒作、投资建议，仅为信息表达\r\n使用中文\r\n你是一位专业的短视频内容策划师和财经类直播节目的编导。你熟悉抖音等短视频平台的爆款算法，擅长将一场完整的财经直播内容拆解为多个信息密度高、情绪张力强、节奏明快的短视频切片。\r\n现在，请你根据以下说明，完成直播字幕内容的分析、筛选和结构化输出任务。\r\n\r\n逐段筛选，优先完整表达、独立成篇、有起有收的内容。可无候选。\n🧩 切片片段筛选标准\r\n请优先选择以下类型的片段：\r\n\r\n认知冲突 / 出格观点\r\n如：“市盈率是最不靠谱的估值方式。”\r\n高密度信息输出 / 方法论总结\r\n如：“3种方法判断你投的项目是不是在讲PPT故事。”\r\n金句 + 情绪张力片段\r\n如：“这家公司，其实从去年财报开始就已经‘死透了’。”\r\n热点趋势 / 用户痛点类问题解答\r\n如：“现在还要不要买房？你得先看这个关键指标。”\r\n爆点设问 + 反转揭秘\r\n如：“你以为基金经理靠研究报表赚钱？其实是靠运气。”\r\n🧠 切片选题逻辑（爆款基因）\r\n直播切片若想爆火，通常具备以下特质：\r\n\r\n特征类型\t表现形式\t案例\r\n情绪冲突\t怒斥、否定、质疑、爆料\t“我说得难听一点，这个项目就是圈钱。”\r\n反常识\t与大众预期相反的观点\t“现在买房不是为了保值，是在接盘。”\r\n方法论\t精炼、有用、有结果导向\t“打工人理财，核心是搞清楚现金流三件套。”\r\n真相揭秘\t看似普通内容后面的本质\t“你以为财报造假靠的是高明？其实就是把费用往后推。”\r\n设问引导\t开场即带入、引发自我代入\t“你有没有发现，为什么赚得越多越存不下钱？”\r\n🧾 特别注意\r\n切片的起止时间要符合语义完整性，尽量避免中断句子；\r\n不引用具体个人、品牌或敏感投资建议，除非行业通识；\r\n保持中文输出，避免英文混用；\r\n按剪后时长分为30–60秒和超过60至180秒两档，原始片段可以更长。",
+            "outputFormat": "md"
+          }
+        }
+      },
+      {
+        "id": "cut_scan",
+        "kind": "script",
+        "position": {
+          "x": 1480,
+          "y": 480
+        },
+        "data": {
+          "label": "智能海选",
+          "scriptKey": "cut_scan",
+          "parameters": {
+            "concurrency": 2,
+            "window": 32768,
+            "modelTask": "cutScan",
+            "singleSpeaker": "yes"
+          }
+        }
+      },
+      {
+        "id": "cut_rank",
+        "kind": "script",
+        "position": {
+          "x": 1840,
+          "y": 480
+        },
+        "data": {
+          "label": "全局评审",
+          "scriptKey": "cut_rank",
+          "parameters": {
+            "count": 10,
+            "length": "mixed",
+            "window": 32768,
+            "modelTask": "cutRank"
+          }
+        }
+      },
+      {
+        "id": "cut_edit",
+        "kind": "script",
+        "position": {
+          "x": 2200,
+          "y": 480
+        },
+        "data": {
+          "label": "智能粗剪 · 保留话口与停顿",
+          "scriptKey": "cut_edit",
+          "parameters": {
+            "concurrency": 2,
+            "window": 32768,
+            "modelTask": "cutEdit",
+            "editMode": "rough"
+          }
+        }
+      },
+      {
+        "id": "cut_review",
+        "kind": "script",
+        "position": {
+          "x": 2560,
+          "y": 480
+        },
+        "data": {
+          "label": "选题审核",
+          "scriptKey": "cut_review",
+          "parameters": {}
+        }
+      },
+      {
+        "id": "cut_plan",
+        "kind": "script",
+        "position": {
+          "x": 2920,
+          "y": 480
+        },
+        "data": {
+          "label": "口播精剪",
+          "scriptKey": "cut_plan",
+          "parameters": {}
+        }
+      },
+      {
+        "id": "cut_export",
+        "kind": "script",
+        "position": {
+          "x": 3280,
+          "y": 480
+        },
+        "data": {
+          "label": "本机 PR 直连",
+          "scriptKey": "cut_export",
+          "parameters": {
+            "delivery": "local"
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "live-transcode-output-asr-input",
+        "source": "live-transcode",
+        "target": "live-asr",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-asr-output-split-input",
+        "source": "live-asr",
+        "target": "cut_units",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-split-cut_scan",
+        "source": "cut_units",
+        "target": "cut_scan",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "cut_scan-cut_rank",
+        "source": "cut_scan",
+        "target": "cut_rank",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "cut_rank-cut_edit",
+        "source": "cut_rank",
+        "target": "cut_edit",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "cut_edit-cut_review",
+        "source": "cut_edit",
+        "target": "cut_review",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "cut_review-cut_plan",
+        "source": "cut_review",
+        "target": "cut_plan",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "cut_plan-cut_export",
+        "source": "cut_plan",
+        "target": "cut_export",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-prompt-clips-cut_scan",
+        "source": "live-prompt-clips",
+        "target": "cut_scan",
+        "sourceHandle": "output",
+        "targetHandle": "prompt"
+      }
+    ]
+  }
+}

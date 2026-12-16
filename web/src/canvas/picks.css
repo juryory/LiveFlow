@@ -1,0 +1,40 @@
+.lf-studio:has(.pick){display:block}
+.pick{height:100%;min-height:580px;min-width:930px;display:grid;grid-template-columns:clamp(250px,23vw,375px) minmax(320px,1fr) clamp(310px,29vw,510px);grid-template-rows:58px minmax(0,1fr) clamp(145px,19vh,200px);gap:1px;background:#30333c}
+.pick>*{min-height:0;min-width:0;background:#191c23}
+.pick button{display:inline-flex;align-items:center;justify-content:center;border:none;background:none}
+.pick .lfx-primary,.pick .pick-count,.pick .lfx-play{flex:none;white-space:nowrap}
+.pick .pick-count{background:#223934;color:var(--mint);padding:6px 10px;border-radius:6px}
+.pick .lfx-filter button{display:flex}
+.pick .lfx-list article button[aria-pressed=true]{color:var(--mint)}
+.pick .lfx-list article strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.pick .lfx-heading strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.pick video{width:100%;height:100%;object-fit:contain;cursor:pointer}
+.pick .lfx-stage{padding:0;background:#0c0e12}
+.pick .lfx-stage small{position:absolute}
+.pick .lfx-controls small,.pick-rule,.pick-tools{font-variant-numeric:tabular-nums}
+.pick .lfx-line:not(.in-range):not(.lfx-current){color:#848c9e}
+.pick .lfx-line.in-range{border-left-color:#488c7d}
+.pick .lfx-line.lfx-current{border-left-color:var(--mint)}
+.pick .lfx-line>div{display:flex;gap:4px}
+.pick .lfx-line>div button,.pick kbd{font:600 12px monospace;background:#2c313b;padding:4px 7px;border-radius:4px;color:#bac3d6}
+.pick .lfx-line>div button:hover{background:#30574d;color:white}
+.pick .more{color:var(--mint);padding:12px;width:100%;font-size:12px}
+.pick .lfx-bottom{padding:0 16px 16px;gap:4px}
+.pick-tools,.pick-strip,.pick-rule{display:flex;align-items:center;gap:12px}
+.pick-tools{height:47px;white-space:nowrap}
+.pick-tools b{color:var(--mint);background:#203833;padding:4px 9px;border-radius:4px}
+.pick-strip{flex:1;min-height:0}
+.pick-strip>button{color:#acb6c6;gap:1px;font-size:12px}
+.pick-wave{position:relative;flex:1;min-width:0;overflow:hidden;height:100%;background:#10151b;touch-action:none;user-select:none;cursor:ew-resize;border-radius:5px}
+.pick-rule{justify-content:space-between;position:absolute;top:0;left:0;right:0;padding:3px 5px}
+.pick-wave canvas{position:absolute;top:24px;width:100%;height:calc(100% - 24px)}
+.pick-bound{position:absolute;top:24px;bottom:0;background:#66e6c115;border:1px solid var(--mint);box-shadow:0 0 0 200vw #080c134d;pointer-events:none}
+.pick-bound button{position:absolute;top:0;left:0;background:var(--mint);color:#18362e!important;width:18px;height:23px;font:bold 12px monospace;pointer-events:auto;cursor:ew-resize}
+.pick-bound button+button{left:auto;right:0;top:auto;bottom:0}
+@media(max-width:1100px){.pick .lfx-project,.pick .lfx-bar small{display:none}.pick-tools{gap:6px}}
+.pick .pick-copy{background:#223b38;color:#80ecd1;border:1px solid #365950;padding:7px 9px;border-radius:5px;font:600 14px monospace}
+.pick .pick-copy:hover{background:#305751}
+.pick-fps{min-width:78px;text-align:center;color:#8adfc9;font-size:12px}
+.pick-tools{overflow-x:auto}
+.pick-tools>*{flex-shrink:0}
+.lf-studio{z-index:10000}

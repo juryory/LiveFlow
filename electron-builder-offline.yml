@@ -1,0 +1,19 @@
+extends: ./electron-builder.yml
+directories:
+  output: release/large-v2
+extraResources:
+  - from: output/runtime105
+    to: runtime
+    filter:
+      - '**/*'
+      - '!whisper-large-v2/model.bin'
+      - '!python/cu*.dll'
+      - '!python/nv*.dll'
+      - '!**/__pycache__/**'
+      - '!**/*.pyc'
+win:
+  artifactName: LiveFlow-Large-v2-${version}-${arch}.${ext}
+nsis:
+  include: output/runtime-install.nsh
+  oneClick: true
+  allowToChangeInstallationDirectory: false

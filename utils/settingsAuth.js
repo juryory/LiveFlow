@@ -46,7 +46,12 @@ function timingSafeCompare(a, b) {
 }
 
 function verifySettingsPassword(candidate) {
-  const stored = normalizeStoredPassword(settingsStore.get('SETTINGS_ACCESS_PASSWORD', ''));
+  const value = settingsStore.get('SETTINGS_ACCESS_PASSWORD', '');
+  if (value.startsWith('scrypt-v1:')) {
+    const salt = Buffer.from(value.split(':')[1], 'base64');
+    return timingSafeCompare(value,require('../app/canvas/local-vault').passwordHash(candidate || '',salt));
+  }
+  const stored = normalizeStoredPassword(value);
   if (!stored) return false;
   return timingSafeCompare(stored, hashSettingsPassword(candidate || ''));
 }

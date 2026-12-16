@@ -68,7 +68,7 @@ const describeStatus = (status) => ASR_STATUS_TEXT[status?.Status]
  * @param {string|null} taskId
  * @returns {Promise<number>}
  */
-const submitAsrTask = async (audioUrl, taskId = null) => {
+const submitAsrTask = async (audioUrl, taskId = null, overrides = {}) => {
   const client = getAsrClient();
 
   logger.info(`提交 ASR 任务: ${audioUrl}`, taskId);
@@ -82,6 +82,11 @@ const submitAsrTask = async (audioUrl, taskId = null) => {
     SpeakerDiarization: 1,
     SentenceMaxLength: 0
   };
+  // Canvas nodes may disable diarization or choose a speaker count without
+  // changing the defaults used by the original command-line workflow.
+  for (const key of ['EngineModelType', 'SpeakerDiarization', 'SpeakerNumber', 'HotwordList']) {
+    if (overrides[key] !== undefined) params[key] = overrides[key];
+  }
 
   const response = await client.CreateRecTask(params);
   // RequestId 是提工单时腾讯云必问的定位凭据，落到日志里以免事后查不到

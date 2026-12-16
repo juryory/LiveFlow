@@ -1,0 +1,2 @@
+.archive-download-error { display: block; flex-basis: 100%; max-width: 300px; color: var(--accent); font-size: 10px; line-height: 1.6; margin-top: 7px; overflow-wrap: anywhere; }
+a[aria-busy="true"] { cursor: progress; opacity: .7; }

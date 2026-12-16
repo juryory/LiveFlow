@@ -71,7 +71,7 @@ const generateClipsParts = async (inputDir, outputDir, taskId = null) => {
 
   const baseNameMatch = files[0]?.match(/^(.*?)-part\d+(?:\+\d+)?\.txt$/);
   const baseName = baseNameMatch?.[1] || '视频';
-  const concurrency = Math.max(1, Math.min(10, Number(config.ai.summaryConcurrency) || 1));
+  const concurrency = Math.max(1, Math.min(20, Number(config.ai.summaryConcurrency) || 1));
   logger.info(`分段打点并发数: ${concurrency}`, taskId);
 
   const outputFiles = new Array(files.length);

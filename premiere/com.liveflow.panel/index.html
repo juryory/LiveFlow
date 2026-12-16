@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'">
+<title>LiveFlow 助手</title><link rel="stylesheet" href="panel.css"></head>
+<body>
+<header><b><i>LF</i> LiveFlow</b><button id="refresh">刷新</button></header>
+<main>
+<button id="project">拖入 .liveflow 工程文件，或点击选择</button><p>请先完整解压。导入会在当前 PR 项目中创建序列和字幕轨。</p>
+<div id="status" role="status">正在连接 Premiere…</div>
+<section><h2>当前序列</h2><div id="name">等待连接</div>
+<div id="tracks"></div>
+<button id="select" class="primary" disabled>选中对白片段</button>
+<p>只勾选人声轨，排除配乐。选中后，在「窗口 → 基本声音」中选择「对话」，点击「增强语音」。</p>
+<button id="caption" disabled>添加同名编号字幕</button>
+</section>
+<section><h2>拆条序列 <small id="count"></small></h2>
+<div class="line"><button id="latest">读取最新批次</button><button id="folder">选择目录</button></div>
+<label><input type="checkbox" id="auto" checked>新导入时创建可编辑字幕轨</label>
+<button class="primary" id="all" disabled>导入全部原声序列</button>
+<p id="where">选择含 All.xml 的 PR 目录</p>
+<div id="rows"></div></section>
+<footer>本地处理 · 0.3.0　不会自动保存项目</footer>
+</main><script src="project.js"></script><script src="panel.js"></script></body></html>

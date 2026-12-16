@@ -17,6 +17,11 @@ const TASK_DEFINITIONS = [
   { key: 'summary', label: '分段总结', capability: 'text' },
   { key: 'timeline', label: '时间轴', capability: 'text' },
   { key: 'clips', label: '短视频打点', capability: 'text' },
+  { key: 'cutUnits', label: '直播拆条 · 观点提取与完整度评级', capability: 'text' },
+  { key: 'cutScan', label: '直播拆条 · 智能海选', capability: 'text' },
+  { key: 'cutRank', label: '直播拆条 · 全局评审', capability: 'text' },
+  { key: 'cutEdit', label: '直播拆条 · 逐条精剪', capability: 'text' },
+  { key: 'smartCut', label: '直播智能拆条', capability: 'text' },
   { key: 'article', label: '公众号文章1', capability: 'text' },
   { key: 'article2', label: '公众号文章2', capability: 'text' },
   { key: 'imageArticle', label: '生图文章', capability: 'text' },
@@ -207,13 +212,14 @@ function saveTaskBindings(bindings) {
 }
 
 function getTaskModel(taskKey) {
+  require('../app/canvas/managed').requireActive();
   const taskDefinition = getTaskDefinition(taskKey);
   if (!taskDefinition) {
     throw new Error(`未知任务: ${taskKey}`);
   }
 
   const bindings = getTaskBindings();
-  const binding = bindings[taskKey];
+  const binding = bindings[taskKey] || (taskKey==='cutUnits' && bindings.cutScan) || (['cutUnits','cutScan','cutRank','cutEdit'].includes(taskKey) ? bindings.smartCut || bindings.clips || bindings.summary : taskKey === 'smartCut' ? bindings.summary : null);
   if (!binding) {
     throw new Error(`${taskDefinition.label}未绑定模型`);
   }
@@ -243,7 +249,8 @@ function getTaskModel(taskKey) {
     capabilities: normalizeCapabilities(model.capabilities),
     lastTest: model.lastTest || null,
     supportsReasoning: modelSupportsReasoning(model),
-    reasoningMode: String(binding.reasoningMode || 'normal')
+    listed:model.listed,limits:require('./model-controls').effectiveLimits(model.limits),
+    reasoningMode: model.limits?.reasoning || String(binding.reasoningMode || 'normal')
   };
 }
 
@@ -251,6 +258,7 @@ function validateWorkflowTaskModels() {
   const errors = [];
 
   for (const task of TASK_DEFINITIONS) {
+    if (['cutUnits','cutScan','cutRank','cutEdit','smartCut'].includes(task.key)) continue;
     try {
       getTaskModel(task.key);
     } catch (err) {
@@ -263,15 +271,17 @@ function validateWorkflowTaskModels() {
 
 async function invokeTaskText(taskKey, prompt, content, options = {}) {
   const model = getTaskModel(taskKey);
-  return invokeText(model, model.modelId, prompt, content, {
-    reasoningMode: model.reasoningMode || 'normal',
-    ...options
-  });
+  const controls=require('./model-controls');
+  return controls.run(model,'text',options.taskId,m=>invokeText(m,m.modelId,prompt,content,{
+    reasoningMode:m.reasoningMode||'normal',...options,explicitMode:!!m.limits?.reasoning,
+    maxTokens:controls.outputBudget(m,options.maxTokens||require('./index').ai.maxTokens,prompt+content),
+    timeoutMs:m.limits?.timeout*1000
+  }));
 }
 
 async function invokeTaskImage(taskKey, prompt, options = {}) {
   const model = getTaskModel(taskKey);
-  return invokeImage(model, model.modelId, prompt, options);
+  return require('./model-controls').run(model,'image',options.taskId,m=>invokeImage(m,m.modelId,prompt,{...options,timeoutMs:m.limits?.timeout*1000}));
 }
 
 module.exports = {

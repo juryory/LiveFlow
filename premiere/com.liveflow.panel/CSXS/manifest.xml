@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.liveflow.panel" ExtensionBundleVersion="0.3.0" ExtensionBundleName="LiveFlow">
+<ExtensionList><Extension Id="com.liveflow.panel.dialogue" Version="0.3.0"/></ExtensionList>
+<ExecutionEnvironment>
+<HostList><Host Name="PPRO" Version="[25.0,25.9]"/></HostList>
+<LocaleList><Locale Code="All"/></LocaleList>
+<RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="12.0"/></RequiredRuntimeList>
+</ExecutionEnvironment>
+<DispatchInfoList><Extension Id="com.liveflow.panel.dialogue"><DispatchInfo>
+<Resources><MainPath>./index.html</MainPath><ScriptPath>./host/liveflow.jsx</ScriptPath></Resources>
+<Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
+<UI><Type>Panel</Type><Menu>LiveFlow 助手</Menu><Geometry>
+<Size><Height>650</Height><Width>380</Width></Size>
+<MinSize><Height>310</Height><Width>280</Width></MinSize>
+</Geometry></UI>
+</DispatchInfo></Extension></DispatchInfoList>
+</ExtensionManifest>

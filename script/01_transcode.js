@@ -1,10 +1,15 @@
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
+const { Transform } = require('stream');
+const { pipeline } = require('stream/promises');
 const ffmpeg = require('fluent-ffmpeg');
 const config = require('../config');
 const logger = require('../utils/logger');
 const { ensureDir, getBaseName } = require('../utils/helpers');
+const { timeToSeconds, createFfmpegProgressParser, progressSnapshot } = require('../app/canvas/media-progress');
+const {SAMPLE_RATE, SEGMENT_SECONDS, planDfnSegments, dfnCompletionSnapshot, runDfnQueue, pcmWavSamples} = require('../app/canvas/dfn-progress');
+const {throwIfCancelled, isCancellation} = require('../utils/cancellation');
 
 const checkFfmpeg = () => {
   return new Promise((resolve, reject) => {
@@ -50,13 +55,16 @@ const buildBaseFilters = () => {
 };
 
 const execFileAsync = (bin, args, label, opts = {}) => new Promise((resolve, reject) => {
-  const { timeout = 600000, env } = opts;
-  execFile(bin, args, {
+  const { timeout = 600000, env, onProgress } = opts;
+  const parser = onProgress ? createFfmpegProgressParser(onProgress) : null;
+  const child = execFile(bin, args, {
     timeout,
+    windowsHide: true,
     // DFN 把音频写到磁盘（-o 目录），这里只缓冲日志；配合 RUST_LOG=error 日志极小，128MB 是纯余量
     maxBuffer: 128 * 1024 * 1024,
     env: env || process.env
   }, (err, stdout, stderr) => {
+    parser?.end();
     if (err) {
       const killedHint = err.killed ? '（进程被终止，可能超时）' : '';
       const tail = stderr ? ` | ${String(stderr).trim().slice(-400)}` : '';
@@ -65,90 +73,29 @@ const execFileAsync = (bin, args, label, opts = {}) => new Promise((resolve, rej
     }
     resolve({ stdout, stderr });
   });
+  if (parser) child.stdout.on('data', chunk => parser.write(chunk));
 });
 
-// DFN 是单线程的（实测稳定占满 1 个核），把音频切成多段并行处理可近线性提速。
-// 段边界处模型内部状态尚未收敛，故每段向前多取 OVERLAP 秒用于预热，降噪后再裁掉，
-// 保证拼接结果与原声逐样本对齐（时间轴不漂移）。
-const DFN_SAMPLE_RATE = 48000;
-const DFN_CHUNK_OVERLAP_SEC = 2;
-// 音频太短时切分收益抵不过额外的进程与拼接开销；且每段至少要有意义的长度
-const DFN_CHUNK_MIN_TOTAL_SEC = 120;
-const DFN_CHUNK_MIN_SEG_SEC = 30;
-
-// 规划分片，全程以采样点(整数)为单位，避免浮点秒 toFixed 舍入导致各片累加对不上原时长。
-// 分界点用 round(i*total/n) 计算，天然连续、无缝、总和恰为 total。
-// inStartSample/inEndSample 是喂给 DFN 的（含预热重叠）区间[起, 止)；
-// cropStartSample/cropEndSample 是降噪后要保留的区间（相对该分片自身的起点，[起, 止)，止为排它）。
-const planDfnChunks = (duration, chunkCount) => {
-  const total = Math.round(duration * DFN_SAMPLE_RATE);
-  const overlap = DFN_CHUNK_OVERLAP_SEC * DFN_SAMPLE_RATE;
-  const bound = (i) => Math.round((i * total) / chunkCount);
-  return Array.from({ length: chunkCount }, (_, index) => {
-    const segStart = bound(index);
-    const segEnd = index === chunkCount - 1 ? total : bound(index + 1);
-    const inStart = Math.max(0, segStart - overlap);
-    return {
-      index,
-      inStartSample: inStart,
-      inEndSample: Math.min(total, segEnd + overlap),
-      cropStartSample: segStart - inStart,
-      cropEndSample: (segStart - inStart) + (segEnd - segStart)
-    };
-  });
-};
-
-// 依据音频时长与配置决定切几片；无法探测时长则不切。
-const resolveDfnChunkCount = async (inputPath, taskId) => {
-  const desired = config.audio.deepfilterChunks;
-  if (!Number.isFinite(desired) || desired <= 1) return { count: 1, duration: null };
-
-  let duration = null;
+const probeDuration = async inputPath => {
   try {
-    const info = await getMediaInfo(inputPath);
-    duration = parseFloat(info && info.duration);
-  } catch (err) {
-    logger.warn(`降噪: 无法探测音频时长，本次不分片: ${err.message}`, taskId);
-    return { count: 1, duration: null };
-  }
-  if (!Number.isFinite(duration) || duration < DFN_CHUNK_MIN_TOTAL_SEC) {
-    return { count: 1, duration };
-  }
-
-  const maxBySeg = Math.floor(duration / DFN_CHUNK_MIN_SEG_SEC);
-  return { count: Math.max(1, Math.min(desired, maxBySeg)), duration };
+    const duration = Number((await getMediaInfo(inputPath)).duration);
+    return Number.isFinite(duration) && duration > 0 ? duration : null;
+  } catch (_) { return null; }
 };
 
-// 一趟解码切出全部分片：asplit 复制流后各自 atrim。
-// 解码本来就要做，切分只是多写几个文件，几乎不增加耗时。
-const extractDfnChunks = async (inputPath, chunks, workDir, highpass) => {
-  const ffmpegBin = config.tools.ffmpegPath || 'ffmpeg';
-  const paths = chunks.map((c) => path.join(workDir, `__dfn_in_${c.index}.wav`));
-  // 降 3dB 留出余量，避免 DFN 输出削波（clipping），后续 loudnorm 会补回响度
-  const head = `[0:a]highpass=f=${highpass},volume=-3dB,aresample=48000`;
+const reportMediaProgress = (stepName, taskId, stage, engine, processedSeconds, totalSeconds) => {
+  const {progress, ...snapshot} = progressSnapshot(processedSeconds, totalSeconds);
+  logger.progress(stepName, progress, taskId, stage, {stage, engine, ...snapshot});
+};
 
-  if (chunks.length === 1) {
-    await execFileAsync(ffmpegBin, [
-      '-y', '-i', inputPath, '-vn',
-      '-af', `highpass=f=${highpass},volume=-3dB,aresample=48000`,
-      '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', paths[0]
-    ], 'DeepFilterNet 预处理');
-    return paths;
-  }
+const ffmpegProgressOptions = (stepName, taskId, stage, engine, totalSeconds = null) => {
+  reportMediaProgress(stepName, taskId, stage, engine, 0, totalSeconds);
+  return {onProgress: ({processedSeconds}) => reportMediaProgress(stepName, taskId, stage, engine, processedSeconds, totalSeconds)};
+};
 
-  const labels = chunks.map((c) => `[s${c.index}]`).join('');
-  const trims = chunks.map((c) =>
-    // 按采样点裁剪(end_sample 排它)，避免浮点秒误差；asetpts 归零起点，否则 wav 会带着原始 pts 偏移
-    `[s${c.index}]atrim=start_sample=${c.inStartSample}:end_sample=${c.inEndSample},asetpts=PTS-STARTPTS[o${c.index}]`
-  );
-  const filter = `${head},asplit=${chunks.length}${labels};${trims.join(';')}`;
-
-  const args = ['-y', '-i', inputPath, '-vn', '-filter_complex', filter];
-  chunks.forEach((c) => {
-    args.push('-map', `[o${c.index}]`, '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', paths[c.index]);
-  });
-  await execFileAsync(ffmpegBin, args, 'DeepFilterNet 预处理(分片)');
-  return paths;
+const completeMediaProgress = (stepName, taskId, engine, totalSeconds) => {
+  logger.progress(stepName, 100, taskId, '处理完成', {mode: 'percent', stage: '完成', engine,
+    ...(Number.isFinite(totalSeconds) && totalSeconds > 0 ? {processedSeconds: totalSeconds, totalSeconds} : {})});
 };
 
 // 对单个分片跑 deep-filter，返回降噪后的 wav 路径。每片独立输出目录，避免依赖 DFN 的命名规则。
@@ -182,99 +129,102 @@ const runDfnOnChunk = async (bin, chunkPath, outRoot, index) => {
   return path.join(outDir, produced[0]);
 };
 
-// 裁掉各分片的预热重叠区 -> 拼接 -> 低通 + 响度归一化 -> mp3。单趟 ffmpeg，与不分片时开销相同。
-const assembleDfnChunks = async (denoisedPaths, chunks, outputPath, lowpass) => {
-  const ffmpegBin = config.tools.ffmpegPath || 'ffmpeg';
-  const tail = `lowpass=f=${lowpass},loudnorm=I=-16:TP=-1.5:LRA=11`;
-
-  if (denoisedPaths.length === 1) {
-    await execFileAsync(ffmpegBin, [
-      '-y', '-i', denoisedPaths[0], '-vn',
-      '-af', tail,
-      '-ar', '48000', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', outputPath
-    ], 'DeepFilterNet 编码输出');
-    return;
-  }
-
-  const trims = chunks.map((c) =>
-    `[${c.index}:a]atrim=start_sample=${c.cropStartSample}:end_sample=${c.cropEndSample},asetpts=PTS-STARTPTS[t${c.index}]`
-  );
-  const concatIn = chunks.map((c) => `[t${c.index}]`).join('');
-  const filter = [
-    ...trims,
-    `${concatIn}concat=n=${chunks.length}:v=0:a=1[c]`,
-    `[c]${tail}[out]`
-  ].join(';');
-
-  const args = ['-y'];
-  denoisedPaths.forEach((p) => args.push('-i', p));
-  args.push(
-    '-filter_complex', filter, '-map', '[out]',
-    '-ar', '48000', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', outputPath
-  );
-  await execFileAsync(ffmpegBin, args, 'DeepFilterNet 拼接编码输出');
-};
-
-// 用 DeepFilterNet 命令行做降噪（两趟 ffmpeg + N 个并行 DFN 进程）。
-// 任一环节失败即抛错，由上层回退到内置降噪。
-// 流程：ffmpeg 提取 48k 单声道 wav 并切片(含高通) -> 并行 deep-filter -> ffmpeg 裁重叠+拼接+低通+响度归一化 -> mp3
+// The official 0.5.6 CLI does not emit frame progress. Finish bounded audio
+// pieces instead: measured retained samples drive the inference bar, while
+// final encoding keeps its own FFmpeg timestamp progress. The two-second
+// overlap is cropped in PCM before a single final MP3 encode.
 const runDeepFilterDenoise = async (inputPath, outputPath, workDir, taskId) => {
-  const audioCfg = config.audio || {};
-  const bin = audioCfg.deepfilterBin;
-  if (!bin) {
-    throw new Error('未配置 DeepFilterNet 可执行文件路径 (DEEPFILTER_BIN)');
-  }
-
+  const audioCfg = config.audio || {}, bin = audioCfg.deepfilterBin;
+  if (!bin) throw new Error('未配置 DeepFilterNet 可执行文件路径 (DEEPFILTER_BIN)');
+  const duration = await probeDuration(inputPath);
+  if (!duration) throw new Error('无法读取音频时长，无法规划 DeepFilterNet 分片');
+  const segmentSeconds = audioCfg.deepfilterSegmentSeconds || SEGMENT_SECONDS;
+  const segments = planDfnSegments(duration, segmentSeconds);
+  const concurrency = Math.max(1, Math.min(4, audioCfg.deepfilterChunks || 2, segments.length));
   const highpass = Number.isFinite(audioCfg.highpass) ? audioCfg.highpass : 120;
   const lowpass = Number.isFinite(audioCfg.lowpass) ? audioCfg.lowpass : 13000;
-  const outRoot = path.join(workDir, '__dfn_out');
-
-  const { count, duration } = await resolveDfnChunkCount(inputPath, taskId);
-  const chunks = Number.isFinite(duration) && count > 1
-    ? planDfnChunks(duration, count)
-    : [{ index: 0 }]; // 单片：不走 atrim 分支，无需采样区间字段
-
-  const chunkPaths = chunks.map((c) => path.join(workDir, `__dfn_in_${c.index}.wav`));
-  const cleanup = () => {
-    chunkPaths.forEach((p) => fs.rmSync(p, { force: true }));
-    fs.rmSync(outRoot, { recursive: true, force: true });
+  const ffmpegBin = config.tools.ffmpegPath || 'ffmpeg';
+  const root = path.resolve(workDir), stage = path.join(root, `__dfn_${require('crypto').randomUUID()}`);
+  const ready = path.join(stage, 'ready');
+  ensureDir(ready);
+  const completed = new Set(), active = new Map();
+  const report = () => {
+    const snapshot = dfnCompletionSnapshot(segments, completed);
+    const counts = [...active.values()].reduce((result, value) => ({...result, [value]: (result[value] || 0) + 1}), {});
+    const detail = `已完成 ${snapshot.completed}/${snapshot.total} 个片段；预处理 ${counts.prepare || 0}、模型推理 ${counts.infer || 0}、校验 ${counts.trim || 0}；按完成的音频统计，每片最多 ${segmentSeconds} 秒`;
+    logger.progress('音频降噪', snapshot.progress, taskId, detail,
+      {...snapshot, stage: 'DeepFilterNet 分片降噪', engine: 'deepfilter'});
   };
-
-  cleanup();
-  ensureDir(outRoot);
-
+  const removeOwnStage = () => {
+    if (path.dirname(stage) !== root || !/^__dfn_[a-f0-9-]{36}$/.test(path.basename(stage))) throw new Error('DeepFilterNet 临时路径无效');
+    fs.rmSync(stage, {recursive: true, force: true, maxRetries: 3, retryDelay: 100});
+  };
   try {
-    logger.info(
-      chunks.length > 1
-        ? `降噪: 使用 DeepFilterNet (外部命令行模型)，切 ${chunks.length} 片并行处理`
-        : '降噪: 使用 DeepFilterNet (外部命令行模型)',
-      taskId
-    );
-
-    await extractDfnChunks(inputPath, chunks, workDir, highpass);
-
-    // DFN 内存与音频时长成正比，切片后每片内存等比下降，并行总占用与不切时相当
-    const denoisedPaths = await Promise.all(
-      chunks.map((c) => runDfnOnChunk(bin, chunkPaths[c.index], outRoot, c.index))
-    );
-
-    await assembleDfnChunks(denoisedPaths, chunks, outputPath, lowpass);
-
+    throwIfCancelled(taskId);
+    logger.info(`降噪: DeepFilterNet 按 ${segmentSeconds} 秒音频细分为 ${segments.length} 片，最多 ${concurrency} 片并发`, taskId);
+    report();
+    const results = await runDfnQueue(segments, concurrency, async segment => {
+      const working = path.join(stage, `working-${segment.index}`);
+      const input = path.join(working, 'input.wav');
+      ensureDir(working);
+      active.set(segment.index, 'prepare'); report();
+      try {
+        throwIfCancelled(taskId);
+        const inputSamples = segment.inEndSample - segment.inStartSample + segment.padEndSamples;
+        // Input seeking keeps decoding work bounded for very long MP3 sources.
+        // atrim uses exact 48kHz sample counts after resampling; no giant filter
+        // expression or hundreds of simultaneously open WAV files are needed.
+        await execFileAsync(ffmpegBin, [
+          '-y', '-nostats', '-ss', String(segment.inStartSample / SAMPLE_RATE), '-i', inputPath, '-vn', '-t', String(inputSamples / SAMPLE_RATE),
+          '-af', `highpass=f=${highpass},volume=-3dB,aresample=${SAMPLE_RATE},apad=pad_len=${segment.padEndSamples},atrim=end_sample=${inputSamples},asetpts=PTS-STARTPTS`,
+          '-ar', String(SAMPLE_RATE), '-ac', '1', '-c:a', 'pcm_s16le', input
+        ], 'DeepFilterNet 分片预处理');
+        throwIfCancelled(taskId);
+        active.set(segment.index, 'infer'); report();
+        const denoised = await runDfnOnChunk(bin, input, working, segment.index);
+        throwIfCancelled(taskId);
+        active.set(segment.index, 'trim'); report();
+        const output = path.join(ready, `segment-${String(segment.index).padStart(6, '0')}.wav`);
+        await execFileAsync(ffmpegBin, [
+          '-y', '-nostats', '-i', denoised, '-vn',
+          '-af', `atrim=start_sample=${segment.cropStartSample}:end_sample=${segment.cropEndSample},asetpts=PTS-STARTPTS`,
+          '-ar', String(SAMPLE_RATE), '-ac', '1', '-c:a', 'pcm_s16le', output
+        ], 'DeepFilterNet 分片裁剪');
+        const expected = segment.endSample - segment.startSample;
+        if (pcmWavSamples(output) !== expected) throw new Error(`DeepFilterNet 片段 ${segment.index + 1} 的采样长度不完整`);
+        throwIfCancelled(taskId);
+        completed.add(segment.index); active.delete(segment.index); report();
+        return output;
+      } finally {
+        active.delete(segment.index);
+        // Every worker owns one direct child. The queue waits for all workers
+        // before its parent stage is removed, including on failure/cancel.
+        if (path.dirname(working) !== stage || !/^working-\d+$/.test(path.basename(working))) throw new Error('DeepFilterNet 分片路径无效');
+        fs.rmSync(working, {recursive: true, force: true, maxRetries: 3, retryDelay: 100});
+      }
+    }, () => throwIfCancelled(taskId));
+    throwIfCancelled(taskId);
+    const list = path.join(stage, 'concat.txt');
+    fs.writeFileSync(list, results.map(file => `file 'ready/${path.basename(file)}'`).join('\n') + '\n', 'utf8');
+    await execFileAsync(ffmpegBin, [
+      '-y', '-nostats', '-progress', 'pipe:1', '-f', 'concat', '-safe', '1', '-i', list, '-vn',
+      '-af', `lowpass=f=${lowpass},loudnorm=I=-16:TP=-1.5:LRA=11`,
+      '-ar', String(SAMPLE_RATE), '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', outputPath
+    ], 'DeepFilterNet 拼接编码', ffmpegProgressOptions('音频降噪', taskId, 'DeepFilterNet 拼接编码', 'deepfilter', duration));
+    throwIfCancelled(taskId);
     logger.success('降噪: DeepFilterNet 处理完成', taskId);
     return outputPath;
-  } finally {
-    cleanup();
-  }
+  } finally {removeOwnStage();}
 };
 
 // 用单趟 ffmpeg 滤波器对已转码音频做降噪，输出 mp3。
-const denoiseViaFfmpeg = (inputPath, outputPath, filterExpr) => {
+const denoiseViaFfmpeg = (inputPath, outputPath, filterExpr, taskId, engine, duration) => {
   const ffmpegBin = config.tools.ffmpegPath || 'ffmpeg';
   return execFileAsync(ffmpegBin, [
-    '-y', '-i', inputPath, '-vn',
+    '-y', '-nostats', '-progress', 'pipe:1', '-i', inputPath, '-vn',
     '-af', filterExpr,
     '-ar', '48000', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', outputPath
-  ], 'ffmpeg 降噪');
+  ], 'ffmpeg 降噪', ffmpegProgressOptions('音频降噪', taskId, `${engine === 'rnnoise' ? 'RNNoise' : 'afftdn'} 降噪`, engine, duration));
 };
 
 // 对已转码的原声音频做降噪，输出到 outputPath。逐级降级：
@@ -283,13 +233,18 @@ const denoiseViaFfmpeg = (inputPath, outputPath, filterExpr) => {
 const denoiseAudioFile = async (inputPath, outputPath, taskId = null) => {
   const audioCfg = config.audio || {};
   const workDir = path.dirname(path.resolve(outputPath));
+  ensureDir(workDir);
+  logger.progress('音频降噪', null, taskId, '正在探测音频时长', {mode: 'indeterminate', stage: '读取音频信息'});
+  const duration = await probeDuration(inputPath);
 
   // 1) DeepFilterNet（仅当选择该引擎且配置了可执行文件）
   if (audioCfg.denoiseEngine === 'deepfilter' && audioCfg.deepfilterBin) {
     try {
       await runDeepFilterDenoise(inputPath, outputPath, workDir, taskId);
+      completeMediaProgress('音频降噪', taskId, 'deepfilter', duration);
       return { ok: true, engine: 'deepfilter' };
     } catch (err) {
+      if (isCancellation(err)) throw err;
       logger.warn(`降噪: DeepFilterNet 失败，降级到 RNNoise: ${err.message}`, taskId);
     }
   }
@@ -301,7 +256,8 @@ const denoiseAudioFile = async (inputPath, outputPath, taskId = null) => {
     try {
       const mix = Number.isFinite(audioCfg.denoiseMix) ? audioCfg.denoiseMix : 0.85;
       // RNNoise 模型按 48kHz 标定，先重采样再降噪
-      await denoiseViaFfmpeg(inputPath, outputPath, `aresample=48000,arnndn=m=${filterModelPath}:mix=${mix}`);
+      await denoiseViaFfmpeg(inputPath, outputPath, `aresample=48000,arnndn=m=${filterModelPath}:mix=${mix}`, taskId, 'rnnoise', duration);
+      completeMediaProgress('音频降噪', taskId, 'rnnoise', duration);
       logger.success(`降噪: RNNoise(arnndn) 完成 (mix=${mix})`, taskId);
       return { ok: true, engine: 'rnnoise' };
     } catch (err) {
@@ -313,7 +269,8 @@ const denoiseAudioFile = async (inputPath, outputPath, taskId = null) => {
 
   // 3) afftdn 频域降噪兜底（不依赖任何模型文件）
   try {
-    await denoiseViaFfmpeg(inputPath, outputPath, 'afftdn=nf=-25');
+    await denoiseViaFfmpeg(inputPath, outputPath, 'afftdn=nf=-25', taskId, 'afftdn', duration);
+    completeMediaProgress('音频降噪', taskId, 'afftdn', duration);
     logger.success('降噪: afftdn 频域降噪完成（兜底）', taskId);
     return { ok: true, engine: 'afftdn' };
   } catch (err) {
@@ -321,95 +278,80 @@ const denoiseAudioFile = async (inputPath, outputPath, taskId = null) => {
   }
 
   // 4) 全部失败：不降噪
+  logger.progress('音频降噪', null, taskId, '所有降噪引擎均失败，未生成降噪音频', {mode: 'indeterminate', stage: '降噪失败'});
   return { ok: false, engine: null };
 };
 
-const transcode = (inputPath, outputDir, taskId = null) => {
-  return new Promise(async (resolve, reject) => {
-    const ffmpegPath = config.tools.ffmpegPath;
-    if (ffmpegPath) {
-      ffmpeg.setFfmpegPath(ffmpegPath);
+const transcode = async (inputPath, outputDir, taskId = null) => {
+  const ffmpegPath = config.tools.ffmpegPath;
+  if (ffmpegPath) ffmpeg.setFfmpegPath(ffmpegPath);
+  logger.step('转码', 'start', taskId);
+  logger.progress('转码', null, taskId, '正在准备输入素材', {mode: 'indeterminate', stage: '准备输入'});
+  await checkFfmpeg();
+  const resolvedInputPath = path.resolve(inputPath);
+  const resolvedOutputDir = path.resolve(outputDir);
+  ensureDir(resolvedOutputDir);
+  const baseName = getBaseName(resolvedInputPath);
+  let outputPath = path.join(resolvedOutputDir, `${baseName}.mp3`);
+  // Running on an MP3 beside its source must never overwrite that source.
+  if (path.resolve(outputPath) === resolvedInputPath) outputPath = path.join(resolvedOutputDir, `${baseName}-转码.mp3`);
+  const sourceExt = path.extname(resolvedInputPath) || '.media';
+  const safeInputPath = path.join(resolvedOutputDir, `__input_source-${require('crypto').randomUUID()}${sourceExt.toLowerCase()}`);
+  try {
+    // Link on the same filesystem: no 12 GB duplicate and no blocking copy.
+    // Other volumes / filesystems fall back to a bounded asynchronous stream.
+    try { await fs.promises.link(resolvedInputPath, safeInputPath); }
+    catch (_) {
+      const totalBytes = (await fs.promises.stat(resolvedInputPath)).size;
+      let copied = 0, lastReported = 0;
+      logger.progress('转码', totalBytes > 0 ? 0 : null, taskId, '正在复制输入素材', {mode: totalBytes > 0 ? 'percent' : 'indeterminate', stage: '复制素材'});
+      const counter = new Transform({transform(chunk, encoding, callback) {
+        copied += chunk.length;
+        if (Date.now() - lastReported >= 300) {
+          lastReported = Date.now();
+          logger.progress('转码', totalBytes > 0 ? Math.min(99.9, copied / totalBytes * 100) : null, taskId,
+            `复制素材：${Math.floor(copied / 1048576)} / ${Math.ceil(totalBytes / 1048576)} MB`,
+            {mode: totalBytes > 0 ? 'percent' : 'indeterminate', stage: '复制素材', completed: copied, total: totalBytes});
+        }
+        callback(null, chunk);
+      }});
+      await pipeline(fs.createReadStream(resolvedInputPath), counter, fs.createWriteStream(safeInputPath, {flags: 'wx'}));
     }
-
-    try {
-      await checkFfmpeg();
-    } catch (err) {
-      reject(err);
-      return;
-    }
-
-    const resolvedInputPath = path.resolve(inputPath);
-    const resolvedOutputDir = path.resolve(outputDir);
-    ensureDir(resolvedOutputDir);
-
-    const baseName = getBaseName(resolvedInputPath);
-    const outputPath = path.join(resolvedOutputDir, `${baseName}.mp3`);
-    const sourceExt = path.extname(resolvedInputPath) || '.media';
-    const safeInputPath = path.join(resolvedOutputDir, `__input_source${sourceExt.toLowerCase()}`);
-
-    fs.copyFileSync(resolvedInputPath, safeInputPath);
-
-    logger.step('转码', 'start', taskId);
     logger.info(`输入文件: ${resolvedInputPath}`, taskId);
     logger.info(`输出文件: ${outputPath}`, taskId);
-
-    let totalDuration = 0;
-    try {
-      const info = await getMediaInfo(resolvedInputPath);
-      totalDuration = Number(info.duration) || 0;
-    } catch (_) { /* ignore — progress will just not be reported */ }
-
-    const audioFilters = buildBaseFilters();
-
-    ffmpeg(safeInputPath)
-      .noVideo()
-      .audioCodec('libmp3lame')
-      .audioFrequency(48000)
-      .audioChannels(1)
-      .audioBitrate(128)
-      .audioFilters(audioFilters)
-      .on('start', (commandLine) => {
-        logger.debug(`ffmpeg命令: ${commandLine}`, taskId);
-      })
-      .on('progress', (progress) => {
-        const rawPercent = Number(progress.percent);
-        let percent;
-        if (Number.isFinite(rawPercent) && rawPercent >= 0) {
-          percent = rawPercent;
-        } else if (totalDuration > 0 && progress.timemark) {
-          const parts = progress.timemark.split(':');
-          if (parts.length === 3) {
-            const elapsed = Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
-            if (Number.isFinite(elapsed)) {
-              percent = (elapsed / totalDuration) * 100;
-            }
-          }
-        }
-        if (percent != null) {
-          const clamped = Math.max(0, Math.min(100, percent));
-          logger.progress('转码', clamped, taskId, `转码进度 ${clamped.toFixed(1)}%`);
-        }
-      })
-      .on('end', () => {
-        if (fs.existsSync(safeInputPath)) {
-          fs.unlinkSync(safeInputPath);
-        }
-        logger.step('转码', 'complete', taskId);
-        logger.success(`转码完成: ${outputPath}`, taskId);
-        resolve(outputPath);
-      })
-      .on('error', (err) => {
-        if (fs.existsSync(safeInputPath)) {
-          fs.unlinkSync(safeInputPath);
-        }
-        logger.step('转码', 'fail', taskId);
-        logger.error(`转码失败: ${err.message}`, taskId);
-        reject(err);
-      })
-      .save(outputPath);
-  });
+    const duration = await probeDuration(resolvedInputPath);
+    reportMediaProgress('转码', taskId, '转码', 'ffmpeg', 0, duration);
+    await new Promise((resolve, reject) => {
+      ffmpeg(safeInputPath)
+        .noVideo()
+        .audioCodec('libmp3lame')
+        .audioFrequency(48000)
+        .audioChannels(1)
+        .audioBitrate(128)
+        .audioFilters(buildBaseFilters())
+        .on('start', commandLine => logger.debug(`ffmpeg命令: ${commandLine}`, taskId))
+        .on('progress', progress => {
+          // Fluent-ffmpeg's inferred percent can be inaccurate or hit 100 early.
+          // Only measured timemark + probed duration drives the visible percent.
+          reportMediaProgress('转码', taskId, '转码', 'ffmpeg', timeToSeconds(progress.timemark), duration);
+        })
+        .on('end', resolve)
+        .on('error', reject)
+        .save(outputPath);
+    });
+    completeMediaProgress('转码', taskId, 'ffmpeg', duration);
+    logger.step('转码', 'complete', taskId);
+    logger.success(`转码完成: ${outputPath}`, taskId);
+    return outputPath;
+  } catch (error) {
+    logger.step('转码', 'fail', taskId);
+    logger.error(`转码失败: ${error.message}`, taskId);
+    throw error;
+  } finally {
+    try { await fs.promises.unlink(safeInputPath); }
+    catch (error) { if (error.code !== 'ENOENT') logger.warn(`输入临时文件清理失败: ${error.message}`, taskId); }
+  }
 };
-
 const getMediaInfo = (inputPath) => {
   const ffmpegPath = config.tools.ffmpegPath;
   if (ffmpegPath) {

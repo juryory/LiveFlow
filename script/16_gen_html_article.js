@@ -115,5 +115,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  generateHtmlArticle
+  generateHtmlArticle,
+  cleanHtmlOutput,
+  sanitizeReference
 };

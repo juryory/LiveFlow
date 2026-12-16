@@ -1,0 +1,1851 @@
+{
+  "categories": [
+    {
+      "id": "input",
+      "label": "素材输入",
+      "description": "文档、图片、视频、音频与网页素材",
+      "color": "#A05D32"
+    },
+    {
+      "id": "text",
+      "label": "文本与 LLM",
+      "description": "通用文本生成、内容提炼与文章创作",
+      "color": "#7C65B1"
+    },
+    {
+      "id": "image",
+      "label": "图像生成",
+      "description": "通用图片生成及文章配图",
+      "color": "#B65F8F"
+    },
+    {
+      "id": "audio_video",
+      "label": "音视频处理",
+      "description": "音频转码、降噪、识别与字幕处理",
+      "color": "#4E78A6"
+    },
+    {
+      "id": "conversion",
+      "label": "格式转换",
+      "description": "文字稿提取、网页与图片格式转换",
+      "color": "#977845"
+    },
+    {
+      "id": "control",
+      "label": "集合与控制",
+      "description": "有序遍历、分组合并与有限轮次迭代",
+      "color": "#687FA0"
+    }
+  ],
+  "mediaTypes": [
+    {
+      "type": "document",
+      "label": "文档",
+      "extensions": [
+        "md",
+        "markdown",
+        "txt",
+        "srt",
+        "json",
+        "csv",
+        "docx",
+        "xlsx"
+      ]
+    },
+    {
+      "type": "image",
+      "label": "图片",
+      "extensions": [
+        "png",
+        "jpg",
+        "jpeg",
+        "webp",
+        "gif",
+        "bmp"
+      ]
+    },
+    {
+      "type": "video",
+      "label": "视频",
+      "extensions": [
+        "mp4",
+        "mov",
+        "mkv",
+        "webm",
+        "avi",
+        "m4v"
+      ]
+    },
+    {
+      "type": "audio",
+      "label": "音频",
+      "extensions": [
+        "mp3",
+        "wav",
+        "m4a",
+        "aac",
+        "flac",
+        "ogg",
+        "opus",
+        "wma"
+      ]
+    },
+    {
+      "type": "webpage",
+      "label": "网页",
+      "extensions": [
+        "html",
+        "htm"
+      ]
+    }
+  ],
+  "scripts": [
+    {
+      "script": "canvas/universal",
+      "billable": false,
+      "key": "text_input",
+      "category": "input",
+      "label": "文字输入",
+      "description": "手写文字、提示词或 Markdown，生成可连接和复用的文档。",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "输入文字",
+          "type": "document",
+          "format": "txt",
+          "collection": false,
+          "formats": [
+            "txt",
+            "md"
+          ],
+          "formatParameter": "outputFormat"
+        }
+      ]
+    },
+    {
+      "key": "llm",
+      "category": "text",
+      "label": "LLM 文本处理",
+      "description": "连接提示词、任务材料、参考附件和可选会话上下文，生成文本与可继续传递的会话。",
+      "script": "canvas/ai-nodes.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "任务材料",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt",
+            "json"
+          ],
+          "collection": false,
+          "optional": true
+        },
+        {
+          "id": "prompt",
+          "label": "系统提示词",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false,
+          "optional": true
+        },
+        {
+          "id": "attachments",
+          "label": "参考附件",
+          "types": [
+            "document",
+            "webpage"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt",
+            "json",
+            "csv",
+            "docx",
+            "xlsx",
+            "html",
+            "htm"
+          ],
+          "collection": false,
+          "optional": true,
+          "multiple": true
+        },
+        {
+          "id": "context",
+          "label": "会话上下文",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false,
+          "optional": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "生成文档",
+          "type": "document",
+          "format": "md",
+          "collection": false,
+          "formats": [
+            "md",
+            "txt"
+          ],
+          "formatParameter": "outputFormat"
+        },
+        {
+          "id": "context",
+          "label": "会话上下文",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "script": "canvas/universal",
+      "billable": true,
+      "key": "vlm",
+      "category": "text",
+      "label": "多模态理解",
+      "description": "按模型已配置的图片、音频和视频理解能力读取素材，输出文本与会话；媒体生成使用独立生成节点。",
+      "inputs": [
+        {
+          "id": "input",
+          "label": "媒体或文档",
+          "types": [
+            "image",
+            "audio",
+            "video",
+            "document",
+            "webpage"
+          ],
+          "collection": false,
+          "optional": true
+        },
+        {
+          "id": "prompt",
+          "label": "系统提示词",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false,
+          "optional": true
+        },
+        {
+          "id": "attachments",
+          "label": "附加媒体与材料",
+          "types": [
+            "image",
+            "audio",
+            "video",
+            "document",
+            "webpage"
+          ],
+          "collection": false,
+          "optional": true,
+          "multiple": true
+        },
+        {
+          "id": "context",
+          "label": "会话上下文",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false,
+          "optional": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "生成文档",
+          "type": "document",
+          "format": "md",
+          "collection": false,
+          "formats": [
+            "md",
+            "txt"
+          ],
+          "formatParameter": "outputFormat"
+        },
+        {
+          "id": "context",
+          "label": "会话上下文",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "script": "canvas/universal",
+      "billable": true,
+      "key": "iterate_llm",
+      "category": "control",
+      "label": "集合遍历 · LLM",
+      "description": "一个节点遍历多段材料，支持独立并发或按序传递上下文，按原序保存每段成果。",
+      "inputs": [
+        {
+          "id": "input",
+          "label": "有序材料集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt",
+            "json"
+          ],
+          "collection": true,
+          "optional": false
+        },
+        {
+          "id": "prompt",
+          "label": "系统提示词",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false,
+          "optional": true
+        },
+        {
+          "id": "attachments",
+          "label": "参考附件",
+          "types": [
+            "document",
+            "webpage"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt",
+            "json",
+            "csv",
+            "docx",
+            "xlsx",
+            "html",
+            "htm"
+          ],
+          "collection": false,
+          "optional": true,
+          "multiple": true
+        },
+        {
+          "id": "context",
+          "label": "会话上下文",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false,
+          "optional": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "有序处理结果",
+          "type": "document",
+          "format": "md",
+          "collection": true,
+          "formats": [
+            "md",
+            "txt"
+          ],
+          "formatParameter": "outputFormat"
+        },
+        {
+          "id": "context",
+          "label": "会话上下文",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "script": "canvas/universal",
+      "billable": true,
+      "key": "refine_llm",
+      "category": "control",
+      "label": "多轮迭代 · LLM",
+      "description": "围绕同一材料进行有限轮次修改，遇到停止标记提前结束，保留每轮内容和最终会话。",
+      "inputs": [
+        {
+          "id": "input",
+          "label": "任务材料",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt",
+            "json"
+          ],
+          "collection": false,
+          "optional": true
+        },
+        {
+          "id": "prompt",
+          "label": "系统提示词",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false,
+          "optional": true
+        },
+        {
+          "id": "attachments",
+          "label": "参考附件",
+          "types": [
+            "document",
+            "webpage"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt",
+            "json",
+            "csv",
+            "docx",
+            "xlsx",
+            "html",
+            "htm"
+          ],
+          "collection": false,
+          "optional": true,
+          "multiple": true
+        },
+        {
+          "id": "context",
+          "label": "会话上下文",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false,
+          "optional": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "最终文档",
+          "type": "document",
+          "format": "md",
+          "collection": false,
+          "formats": [
+            "md",
+            "txt"
+          ],
+          "formatParameter": "outputFormat"
+        },
+        {
+          "id": "context",
+          "label": "会话上下文",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ],
+      "advanced": true
+    },
+    {
+      "key": "html_layout",
+      "category": "text",
+      "label": "HTML 长图排版",
+      "description": "使用可编辑提示词、文章和参考网页样式生成单文件HTML长图，再连接网页转长图输出PNG。",
+      "script": "canvas/universal-html.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "文章材料",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt",
+            "json"
+          ],
+          "collection": false,
+          "optional": false
+        },
+        {
+          "id": "prompt",
+          "label": "系统提示词",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false,
+          "optional": true
+        },
+        {
+          "id": "attachments",
+          "label": "参考附件",
+          "types": [
+            "document",
+            "webpage"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt",
+            "json",
+            "csv",
+            "docx",
+            "xlsx",
+            "html",
+            "htm"
+          ],
+          "collection": false,
+          "optional": true,
+          "multiple": true
+        },
+        {
+          "id": "context",
+          "label": "会话上下文",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false,
+          "optional": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "HTML 长图网页",
+          "type": "webpage",
+          "format": "html",
+          "collection": false
+        },
+        {
+          "id": "context",
+          "label": "会话上下文",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "generate_image",
+      "category": "image",
+      "label": "图片生成",
+      "description": "选择已有图片模型，按图片描述生成图片；可连接文档补充材料，不限定为文章封面。",
+      "script": "canvas/ai-nodes.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "提示文档",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt"
+          ],
+          "collection": false,
+          "optional": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "生成图片",
+          "type": "image",
+          "format": "png",
+          "formats": [
+            "png",
+            "jpg",
+            "jpeg",
+            "webp"
+          ],
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "transcode",
+      "category": "audio_video",
+      "label": "转码为音频",
+      "description": "提取视频或音频的音轨，可配置格式、采样率、声道、滤波、响度和分片并发。",
+      "script": "01_transcode.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "视频 / 音频",
+          "types": [
+            "video",
+            "audio"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "标准音频",
+          "type": "audio",
+          "format": "mp3",
+          "formats": [
+            "mp3",
+            "wav",
+            "flac"
+          ],
+          "formatParameter": "outputFormat",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "asr",
+      "category": "audio_video",
+      "label": "语音识别",
+      "description": "选择腾讯云、阿里云或本地 Whisper，输出字幕、文字稿和带时间戳的结构化转写。",
+      "script": "02_upload_cos.js + 03_asr.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "音频",
+          "types": [
+            "audio"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "SRT 字幕",
+          "type": "document",
+          "format": "srt",
+          "collection": false
+        },
+        {
+          "id": "text",
+          "label": "TXT 文字稿",
+          "type": "document",
+          "format": "txt",
+          "collection": false
+        },
+        {
+          "id": "transcript",
+          "label": "结构化转写",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "denoise",
+      "category": "audio_video",
+      "label": "音频降噪",
+      "description": "为已导入的音频生成独立的降噪音频。",
+      "script": "01_transcode.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "音频",
+          "types": [
+            "audio"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "降噪音频",
+          "type": "audio",
+          "format": "mp3",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "split_srt",
+      "category": "audio_video",
+      "label": "拆分字幕",
+      "description": "按设置中的时长与重叠区间拆分 SRT，输出可继续加工的文档集合。",
+      "script": "04_split_srt.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "SRT 字幕",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "srt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "分段字幕集合",
+          "type": "document",
+          "format": "srt",
+          "collection": true
+        }
+      ]
+    },
+    {
+      "key": "split_document",
+      "category": "conversion",
+      "label": "拆分文档",
+      "description": "按指定份数均分文档，尽量沿段落边界切分，保留固定分段顺序供批量处理。",
+      "script": "canvas/document-batch.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "原始文档",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "有序文档分段",
+          "type": "document",
+          "format": "txt",
+          "collection": true
+        }
+      ],
+      "advanced": true
+    },
+    {
+      "script": "canvas/universal",
+      "billable": false,
+      "key": "group_documents",
+      "category": "control",
+      "label": "分组合并",
+      "description": "按内部序号合并相邻文档，0为全部；保留有序集合，可对字幕重叠区域去重。",
+      "inputs": [
+        {
+          "id": "input",
+          "label": "有序文档集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "txt",
+            "md",
+            "markdown",
+            "srt"
+          ],
+          "collection": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "合并后的有序集合",
+          "type": "document",
+          "format": "md",
+          "collection": true,
+          "formats": [
+            "md",
+            "txt",
+            "srt"
+          ],
+          "formatParameter": "outputFormat"
+        }
+      ]
+    },
+    {
+      "script": "canvas/universal",
+      "billable": false,
+      "key": "collection_item",
+      "category": "control",
+      "label": "取出集合项",
+      "description": "按内部序号取出集合中的一份文档，显式转换为单文件。",
+      "inputs": [
+        {
+          "id": "input",
+          "label": "有序文档集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "txt",
+            "md",
+            "markdown",
+            "srt"
+          ],
+          "collection": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "单份文档",
+          "type": "document",
+          "format": "md",
+          "collection": false,
+          "formats": [
+            "md",
+            "txt",
+            "srt"
+          ],
+          "formatParameter": "outputFormat"
+        }
+      ]
+    },
+    {
+      "script": "canvas/universal",
+      "billable": false,
+      "key": "parse_document",
+      "category": "conversion",
+      "label": "文档解析",
+      "description": "提取 HTML、JSON、CSV、DOCX、XLSX 或普通文档中的文字，供模型和其他节点使用。",
+      "inputs": [
+        {
+          "id": "input",
+          "label": "待解析文件",
+          "types": [
+            "document",
+            "webpage"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt",
+            "srt",
+            "json",
+            "csv",
+            "docx",
+            "xlsx",
+            "html",
+            "htm"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "生成文档",
+          "type": "document",
+          "format": "md",
+          "collection": false,
+          "formats": [
+            "md",
+            "txt"
+          ],
+          "formatParameter": "outputFormat"
+        }
+      ]
+    },
+    {
+      "key": "render_html",
+      "category": "conversion",
+      "label": "文章转网页",
+      "description": "将 Markdown 或 TXT 文章渲染成可预览的 HTML 网页，无需模型。",
+      "script": "13_render_html.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "文章",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "HTML 网页",
+          "type": "webpage",
+          "format": "html",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "long_image",
+      "category": "conversion",
+      "label": "网页转长图",
+      "description": "用已配置的本地 Chrome 将 HTML 网页渲染为 PNG 长图。",
+      "script": "17_render_long_image.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "HTML 网页",
+          "types": [
+            "webpage"
+          ],
+          "formats": [
+            "html",
+            "htm"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "PNG 长图",
+          "type": "image",
+          "format": "png",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "short_subtitle",
+      "category": "audio_video",
+      "label": "短视频逐字稿",
+      "description": "将 SRT 字幕软切为适合短视频阅读的短行，保留时间戳。",
+      "script": "15_gen_short_subtitle.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "SRT 字幕",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "srt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "短行字幕",
+          "type": "document",
+          "format": "srt",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "batch_llm",
+      "category": "text",
+      "label": "批量 LLM",
+      "description": "用同一提示词和附件并行处理文档集合，展示各段状态，并按原始段序保存结果。",
+      "script": "canvas/document-batch.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "文档分段集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "txt",
+            "md",
+            "markdown",
+            "srt"
+          ],
+          "collection": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "有序生成结果",
+          "type": "document",
+          "format": "md",
+          "collection": true
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "merge_documents",
+      "category": "conversion",
+      "label": "合并文档",
+      "description": "按集合记录的分段序号合并文本，完成顺序不会改变最终内容顺序。",
+      "script": "canvas/document-batch.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "有序文本集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "txt",
+            "md",
+            "markdown"
+          ],
+          "collection": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "合并 Markdown",
+          "type": "document",
+          "format": "md",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "merge_srt",
+      "category": "audio_video",
+      "label": "两两合并字幕",
+      "description": "将相邻分段字幕合并并按时间戳去重，保留字幕集合。",
+      "script": "05_merge_srt.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "分段字幕集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "srt"
+          ],
+          "collection": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "合并字幕集合",
+          "type": "document",
+          "format": "srt",
+          "collection": true
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "full_transcript",
+      "category": "conversion",
+      "label": "完整文字稿",
+      "description": "把字幕集合中的文字稿汇总为一个 TXT 文档。",
+      "script": "05_merge_srt.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "字幕集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "srt"
+          ],
+          "collection": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "完整文字稿",
+          "type": "document",
+          "format": "txt",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "summary_parts",
+      "category": "text",
+      "label": "分段总结",
+      "description": "读取字幕集合，使用已配置的总结模型提炼每段内容。",
+      "script": "06_gen_summary.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "字幕集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "srt"
+          ],
+          "collection": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "分段总结集合",
+          "type": "document",
+          "format": "md",
+          "collection": true
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "summary_merge",
+      "category": "text",
+      "label": "合并总结",
+      "description": "将分段 Markdown 总结合并为完整总结。",
+      "script": "07_merge_summary.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "总结集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md"
+          ],
+          "collection": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "完整总结",
+          "type": "document",
+          "format": "md",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "article",
+      "category": "text",
+      "label": "公众号文章 1",
+      "description": "依据总结或文字材料，使用公众号文章 1 的模型与提示词生成文章。",
+      "script": "08_gen_article.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "文字材料",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "Markdown 文章",
+          "type": "document",
+          "format": "md",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "article2",
+      "category": "text",
+      "label": "公众号文章 2",
+      "description": "使用公众号文章 2 的模型与提示词，生成另一种文章表达。",
+      "script": "08_gen_article.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "文字材料",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "Markdown 文章",
+          "type": "document",
+          "format": "md",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "image_article",
+      "category": "text",
+      "label": "生图文章",
+      "description": "使用现有生图文章提示词，将文字材料整理为生图文章。",
+      "script": "09_gen_image_article.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "文字材料",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "生图文章",
+          "type": "document",
+          "format": "md",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "cover",
+      "category": "image",
+      "label": "文章配图",
+      "description": "依据连接的文章生成封面或配图。",
+      "script": "10_gen_cover.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "文章",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "文章配图",
+          "type": "image",
+          "format": "png",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "image_cover",
+      "category": "image",
+      "label": "生图文章配图",
+      "description": "使用专用生图文章配图提示词和尺寸设置生成图片。",
+      "script": "10_gen_cover.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "生图文章",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "生图文章配图",
+          "type": "image",
+          "format": "png",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "timeline",
+      "category": "text",
+      "label": "生成时间轴",
+      "description": "对字幕集合生成分段时间轴并合并为 Markdown。",
+      "script": "11_gen_timeline.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "字幕集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "srt"
+          ],
+          "collection": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "时间轴",
+          "type": "document",
+          "format": "md",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "clips",
+      "category": "text",
+      "label": "短视频打点",
+      "description": "识别字幕中的精彩片段，合并为 Markdown 打点清单。",
+      "script": "12_gen_clips.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "字幕集合",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "srt"
+          ],
+          "collection": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "短视频打点",
+          "type": "document",
+          "format": "md",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "html_article",
+      "category": "text",
+      "label": "生成长图网页",
+      "description": "使用 HTML 长图模型和参考风格，把文章生成长图排版网页。",
+      "script": "16_gen_html_article.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "文章",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "长图 HTML 网页",
+          "type": "webpage",
+          "format": "html",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "cut_speech",
+      "category": "audio_video",
+      "label": "口播识别",
+      "description": "本地 Large-v2 识别并检测停顿",
+      "script": "roughcut_batch.py",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "直播视频",
+          "types": [
+            "video"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "逐句时间轴",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "cut_units",
+      "category": "audio_video",
+      "label": "观点提取与完整度评级",
+      "description": "整场字幕 → S–E 评级、观点库及目录",
+      "script": "cut-units.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "完整字幕",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "srt"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "观点库",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        },
+        {
+          "id": "directory",
+          "label": "观点目录",
+          "type": "document",
+          "format": "md",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "cut_scan",
+      "category": "audio_video",
+      "label": "智能海选",
+      "description": "观点库 → 全场候选（兼容旧分段字幕）",
+      "script": "roughcut_batch.py",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "观点库",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json",
+            "srt"
+          ],
+          "collection": false,
+          "collectionFormats": [
+            "srt"
+          ]
+        },
+        {
+          "id": "prompt",
+          "label": "系统提示词",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false,
+          "optional": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "全场候选",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        },
+        {
+          "id": "points",
+          "label": "短视频打点",
+          "type": "document",
+          "format": "md",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "cut_rank",
+      "category": "audio_video",
+      "label": "全局评审",
+      "description": "全场候选 → 入选片段",
+      "script": "roughcut_batch.py",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "全场候选",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "入选片段",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "cut_bounds",
+      "category": "audio_video",
+      "label": "观点边界复核",
+      "description": "复核原片开头与收尾，保留连续发言和所有停顿",
+      "script": "smart-cut.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "入选片段",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "连续选段",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "cut_board",
+      "category": "audio_video",
+      "label": "选片工作台",
+      "description": "预览原片、查看未入选原因并复制 50 fps 入出点",
+      "script": "smart-cut.js",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "连续选段",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "选片清单",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ]
+    },
+    {
+      "key": "cut_edit",
+      "category": "audio_video",
+      "label": "智能粗剪与精剪",
+      "description": "入选片段 → 精剪结果",
+      "script": "roughcut_batch.py",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "入选片段",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "精剪结果",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "cut_pick",
+      "category": "audio_video",
+      "label": "智能选题",
+      "description": "从完整语句中筛选独立观点",
+      "script": "roughcut_batch.py",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "逐句时间轴",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "候选片段",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "cut_review",
+      "category": "audio_video",
+      "label": "选题审核",
+      "description": "核对标题、嘉宾与字幕后继续",
+      "script": "roughcut_batch.py",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "候选片段",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "审核清单",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "cut_plan",
+      "category": "audio_video",
+      "label": "口播精剪",
+      "description": "删除停顿和冗余，计算净时长",
+      "script": "roughcut_batch.py",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "审核清单",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "精剪计划",
+          "type": "document",
+          "format": "json",
+          "collection": false
+        }
+      ],
+      "legacy": true
+    },
+    {
+      "key": "cut_export",
+      "category": "audio_video",
+      "label": "PR 工程导出",
+      "description": "默认仅打包原视频、字幕和分层 PR 序列，可选渲染成片",
+      "script": "roughcut_batch.py",
+      "billable": false,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "精剪计划",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "json"
+          ],
+          "collection": false
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "PR 工程包",
+          "type": "document",
+          "format": "zip",
+          "collection": false
+        },
+        {
+          "id": "pr",
+          "label": "原声序列",
+          "type": "document",
+          "format": "xml",
+          "collection": false
+        },
+        {
+          "id": "list",
+          "label": "选题清单",
+          "type": "document",
+          "format": "csv",
+          "collection": false
+        },
+        {
+          "id": "clips",
+          "label": "成片与字幕（可选）",
+          "type": "document",
+          "format": "mp4",
+          "collection": true
+        }
+      ],
+      "legacy": true
+    }
+  ]
+}

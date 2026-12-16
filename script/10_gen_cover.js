@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
 const config = require('../config');
+const {settingsStore} = require('../config/settingsStore');
 const logger = require('../utils/logger');
 const { ensureDir, sleep } = require('../utils/helpers');
 const { callImageAI, loadPrompt } = require('./06_gen_summary');
@@ -53,7 +54,9 @@ const buildImageArticlePrompt = (imageArticle) => {
   if (!content) {
     throw new Error('生图文章内容为空，无法出图');
   }
-  return `${IMAGE_ARTICLE_PROMPT_PREFIX}\n\n${content}`;
+  const override = settingsStore.get('CANVAS_NODE_PROMPT', '');
+  const prefix = typeof override === 'string' && override.trim() ? override.trim() : IMAGE_ARTICLE_PROMPT_PREFIX;
+  return `${prefix}\n\n${content}`;
 };
 
 const generateCover = async (articlePath, outputDir, taskId = null) => {

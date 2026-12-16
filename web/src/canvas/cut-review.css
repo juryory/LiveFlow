@@ -1,0 +1,36 @@
+.cut-mask{z-index:1000}
+.cut-dialog{width:min(1160px,96vw);height:min(840px,93vh);display:flex;flex-direction:column;background:var(--bg);color:var(--ink);border-radius:15px;overflow:hidden;font-size:13px}
+.cut-dialog header,.cut-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 20px;border-bottom:1px solid var(--line)}
+.cut-dialog footer{border-top:1px solid var(--line);border-bottom:0}
+.cut-dialog footer span{overflow-wrap:anywhere}
+.cut-dialog strong{font-size:18px}
+.cut-dialog main{display:grid;grid-template-columns:minmax(200px,24%) minmax(250px,30%) minmax(320px,1fr);min-height:0;flex:1;overflow:auto}
+.cut-dialog aside,.cut-dialog section{border-right:1px solid var(--line);padding:14px;overflow:auto}
+.cut-dialog aside div,.cut-line{display:flex;align-items:center;gap:8px;padding:7px 4px;border-radius:6px}
+.cut-dialog aside button{text-align:left;font-size:13px;line-height:1.6;flex:1}
+.cut-dialog small{display:block;color:var(--muted)}
+.cut-active{background:color-mix(in srgb,var(--accent) 11%,transparent)}
+.cut-dialog input,.cut-dialog select{border:1px solid var(--line);background:var(--card);border-radius:5px;padding:7px;color:var(--ink);min-width:0;font:inherit;accent-color:var(--accent)}
+.cut-dialog input[type=checkbox]{width:15px;height:15px;flex:none}
+.cut-dialog section label{display:grid;gap:5px;margin:6px 0;min-width:0}
+.cut-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cut-line input:last-child{flex:1}
+.cut-line input:disabled{text-decoration:line-through;opacity:.5}
+.cut-line button{width:60px;color:var(--accent);font-size:12px;font-variant-numeric:tabular-nums}
+.cut-dialog p{font-size:12px;color:var(--muted);margin:8px 0}
+.cut-screen{position:relative;background:#111;margin:0 auto 10px;overflow:hidden;aspect-ratio:9/16;max-height:39vh;border-radius:8px}
+.cut-screen video{position:absolute;width:177.778%;height:56.25%;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-90deg);max-width:none}
+.cut-tabs{display:flex;gap:16px;padding:0 18px;border-bottom:1px solid var(--line)}
+.cut-tabs button{padding:10px 4px;color:var(--muted);font-size:13px;border-bottom:2px solid transparent}
+.cut-tabs button[aria-pressed=true]{color:var(--accent);border-color:currentColor;font-weight:600}
+.cut-rejected aside>input,.cut-rejected aside>select{width:100%;margin-bottom:6px}
+.cut-rejected aside button{min-width:0;overflow-wrap:anywhere}
+.cut-reject-tag{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cut-reason{border-left:3px solid #cb9248;background:var(--soft);padding:10px 12px;margin:12px 0;overflow-wrap:anywhere}
+.cut-rejected section p{line-height:1.6;color:var(--ink)}
+.cut-dialog .cut-context{display:flex;align-items:center;gap:8px;margin:12px 0}
+.cut-original-line{display:grid;grid-template-columns:64px 1fr;align-items:start;width:100%;gap:10px;text-align:left;color:inherit;line-height:1.65;padding:8px;border-radius:6px;font-size:14px}
+.cut-original-line:hover{background:var(--soft)}
+.cut-original-line.outside{color:var(--muted)}
+.cut-original-line small{font-variant-numeric:tabular-nums;font-size:11px}
+.cut-original-line span{overflow-wrap:anywhere}

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="theme-color" content="#9B0303"/>
+  <script>
+    // Apply before styles load; keep the schedule in sync with canvas/theme.mjs.
+    (() => {
+      let mode = 'auto';
+      try { mode = localStorage.getItem('liveflow-theme-mode'); } catch {}
+      const hour = new Date().getHours();
+      const theme = mode === 'light' || mode === 'dark' ? mode : hour >= 7 && hour < 19 ? 'light' : 'dark';
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.style.colorScheme = theme;
+    })();
+  </script>
+  <link rel="icon" type="image/png" href="../assets/liveflow-logo.png"/>
+  <title>LiveFlow · 内容工作台</title>
+</head>
+<body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body>
+</html>

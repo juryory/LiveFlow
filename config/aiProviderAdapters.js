@@ -35,7 +35,7 @@ function normalizeCapabilities(capabilities) {
   const normalized = Array.from(new Set(
     input
       .map((item) => String(item || '').trim().toLowerCase())
-      .filter((item) => item === 'text' || item === 'image')
+      .filter((item) => ['text', 'image', 'vision', 'audio_input', 'video_input'].includes(item))
   ));
   return normalized.length ? normalized : ['text'];
 }
@@ -96,7 +96,9 @@ function normalizeModel(model, existingModel = null) {
     supportsReasoning,
     detectionSource,
     manualOverride,
-    lastTest: model?.lastTest || existingModel?.lastTest || null
+    ...(typeof model?.listed==='boolean'?{listed:model.listed}:{}),
+    ...(model?.limits||existingModel?.limits?{limits:require('./model-controls').limits(model?.limits??existingModel.limits)}:{}),
+    lastTest: model?.lastTest===null?null:model?.lastTest || existingModel?.lastTest || null
   };
 }
 
@@ -174,7 +176,10 @@ function getAnthropicHeaders(source) {
 
 function getAxiosProxyConfig(source) {
   const proxyUrl = String(source?.advanced?.proxyUrl || '').trim();
-  if (!proxyUrl) return {};
+  if (!proxyUrl) {
+    try{if(['localhost','127.0.0.1','[::1]'].includes(new URL(source.baseUrl).hostname))return {proxy:false};}catch{}
+    return {};
+  }
 
   let parsed;
   try {
@@ -256,6 +261,7 @@ function normalizeDiscoveredModel(model) {
     supportsReasoning: Boolean(model.supportsReasoning ?? detectReasoningSupport(model)),
     detectionSource: model.detectionSource || 'discovery',
     manualOverride: Boolean(model.manualOverride),
+    ...(model.limits?{limits:model.limits}:{}),
     lastTest: model.lastTest || null
   };
 }
@@ -269,6 +275,7 @@ async function discoverOpenAIModels(source) {
 
   const items = Array.isArray(response.data?.data) ? response.data.data : [];
   return items.map((item) => normalizeDiscoveredModel({
+    limits:require('./model-controls').discovered(item),
     id: item.id,
     label: item.id,
     capabilities: detectOpenAICapabilities(item.id),
@@ -285,6 +292,7 @@ async function discoverAnthropicModels(source) {
 
   const items = Array.isArray(response.data?.data) ? response.data.data : [];
   return items.map((item) => normalizeDiscoveredModel({
+    limits:require('./model-controls').discovered(item),
     id: item.id,
     label: item.display_name || item.id,
     capabilities: detectAnthropicCapabilities(item),
@@ -300,6 +308,7 @@ async function discoverGeminiModels(source) {
 
   const items = Array.isArray(response.data?.models) ? response.data.models : [];
   return items.map((item) => normalizeDiscoveredModel({
+    limits:require('./model-controls').discovered(item),
     id: item.baseModelId || String(item.name || '').replace(/^models\//, ''),
     label: item.displayName || item.baseModelId || String(item.name || '').replace(/^models\//, ''),
     capabilities: detectGeminiCapabilities(item),
@@ -356,10 +365,22 @@ async function testConnection(rawSource) {
   };
 }
 
-function parseOpenAITextResponse(data) {
+function parseOpenAITextResponse(data, options = {}) {
+  const choice = data?.choices?.[0];
+  if (options.detectTruncation && choice?.finish_reason === 'length') {
+    const used = Number(data.usage?.completion_tokens) || resolveMaxTokens(options);
+    const reasoning = Number(data.usage?.completion_tokens_details?.reasoning_tokens);
+    const detail = Number.isFinite(reasoning) ? '，其中推理用量 ' + reasoning : '';
+    throw Object.assign(new Error('模型输出被截断（已用 ' + used + ' token' + detail + '）'), {code:'LLM_OUTPUT_LIMIT'});
+  }
   const text = data?.choices?.[0]?.message?.content;
   if (typeof text === 'string' && text.trim()) {
     return text;
+  }
+  if(options.detectTruncation){
+    const used=data.usage?.completion_tokens;
+    const reason=data.usage?.completion_tokens_details?.reasoning_tokens;
+    throw Object.assign(Error('模型没有返回有效文本（结束原因 '+String(choice?.finish_reason||'未知').slice(0,40)+'，输出 '+(used??'未知')+'，推理 '+(reason??'未知')+'）'),{code:'LLM_EMPTY'});
   }
   throw new Error('模型没有返回有效文本');
 }
@@ -382,6 +403,7 @@ function parseAnthropicTextResponse(data) {
 function parseGeminiTextResponse(data) {
   const parts = data?.candidates?.[0]?.content?.parts || [];
   const text = parts
+    .filter(part=>!part?.thought)
     .map((part) => part?.text || '')
     .join('\n')
     .trim();
@@ -491,7 +513,7 @@ async function invokeOpenAITextStream(source, modelId, finalPrompt, content, opt
       max_tokens: resolveMaxTokens(options)
     }, {
       headers: getOpenAIHeaders(source),
-      timeout: getTextTimeoutMs(),
+      timeout: options.timeoutMs || getTextTimeoutMs(),
       responseType: 'stream',
       ...getAxiosProxyConfig(source)
     });
@@ -526,7 +548,7 @@ async function invokeAnthropicTextStream(source, modelId, finalPrompt, content, 
       max_tokens: resolveMaxTokens(options)
     }, {
       headers: getAnthropicHeaders(source),
-      timeout: getTextTimeoutMs(),
+      timeout: options.timeoutMs || getTextTimeoutMs(),
       responseType: 'stream',
       ...getAxiosProxyConfig(source)
     });
@@ -568,10 +590,11 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
       max_tokens: resolveMaxTokens(options)
     }, {
       headers: getAnthropicHeaders(source),
-      timeout: getTextTimeoutMs(),
+      timeout: options.timeoutMs || getTextTimeoutMs(),
       ...getAxiosProxyConfig(source)
     });
 
+    options.onUsage?.(response.data?.usage || response.data?.usageMetadata || {});
     return parseAnthropicTextResponse(response.data);
   }
 
@@ -595,10 +618,11 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
       }
     }, {
       headers: { 'Content-Type': 'application/json' },
-      timeout: getTextTimeoutMs(),
+      timeout: options.timeoutMs || getTextTimeoutMs(),
       ...getAxiosProxyConfig(source)
     });
 
+    options.onUsage?.(response.data?.usage || response.data?.usageMetadata || {});
     return parseGeminiTextResponse(response.data);
   }
 
@@ -608,6 +632,7 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
 
   const response = await axios.post(`${normalizeBaseUrl(source.baseUrl, PROTOCOLS.OPENAI)}/chat/completions`, {
     model: resolvedModelId,
+    ...require('./model-controls').reasoning(source,modelId,options.reasoningMode==='off'||options.detectTruncation||options.explicitMode?options.reasoningMode:undefined),
     messages: [
       { role: 'system', content: finalPrompt },
       { role: 'user', content }
@@ -617,11 +642,12 @@ async function invokeText(rawSource, modelId, prompt, content, options = {}) {
     max_tokens: resolveMaxTokens(options)
   }, {
     headers: getOpenAIHeaders(source),
-    timeout: getTextTimeoutMs(),
+    timeout: options.timeoutMs || getTextTimeoutMs(),
     ...getAxiosProxyConfig(source)
   });
 
-  return parseOpenAITextResponse(response.data);
+  options.onUsage?.(response.data?.usage || response.data?.usageMetadata || {});
+  return parseOpenAITextResponse(response.data, options);
 }
 
 function toDataUri(mimeType, base64Data) {
@@ -649,7 +675,7 @@ async function invokeImage(rawSource, modelId, prompt, options = {}) {
       }
     }, {
       headers: { 'Content-Type': 'application/json' },
-      timeout: getImageTimeoutMs(),
+      timeout: options.timeoutMs || getImageTimeoutMs(),
       ...getAxiosProxyConfig(source)
     });
 
@@ -673,7 +699,7 @@ async function invokeImage(rawSource, modelId, prompt, options = {}) {
     size
   }, {
     headers: getOpenAIHeaders(source),
-    timeout: getImageTimeoutMs(),
+    timeout: options.timeoutMs || getImageTimeoutMs(),
     ...getAxiosProxyConfig(source)
   });
 

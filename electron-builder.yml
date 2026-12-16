@@ -1,0 +1,42 @@
+appId: cn.liveflow.desktop
+productName: LiveFlow
+directories:
+  output: release
+extraMetadata:
+  main: desktop/main.cjs
+asar: false
+npmRebuild: false
+files:
+  - desktop/main.cjs
+  - desktop/service.cjs
+  - app/product-server.js
+  - app/routes/canvas.js
+  - app/canvas/**
+  - config/*.js
+  - shared/**
+  - script/[0-9][0-9]_*.js
+  - script/canvas_asr.py
+  - script/roughcut*.py
+  - script/roughcut_review.html
+  - utils/*.js
+  - agent/**
+  - assets/**
+  - web/dist/**
+  - package.json
+  - '!**/*.test.*'
+  - '!**/__pycache__/**'
+  - '!**/.env*'
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: LiveFlow-Setup-${version}-${arch}.${ext}
+  icon: assets/liveflow-logo.png
+  signExecutable: false
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true

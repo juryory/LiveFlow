@@ -1,0 +1,135 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('fs');
+const os=require('os');
+const path=require('path');
+const crypto=require('crypto');
+const express=require('express');
+const {createSettingsRepository}=require('./settings-repository');
+const {settingsStore}=require('../../config/settingsStore');
+const {createSettingsRouter,saveSettings}=require('./settings-router');
+const {CanvasService}=require('./service');
+const {createCanvasRouter}=require('../routes/canvas');
+const {protectRepository,transfer}=require('./local-vault');
+const managed=require('./managed');
+const auth=require('../../utils/settingsAuth');
+const password='test-only-secret-234';
+const key=crypto.randomBytes(32);
+
+test('encrypted desktop provisioning, API isolation, expiry, restart and password rotation',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lf-vault-'));
+  const db=path.join(dir,'liveflow.db');
+  const raw=await createSettingsRepository(db);
+  raw.setMany({TENCENT_SECRET_KEY:'secret-tencent-key',FFMPEG_PATH:'example-path'});
+  const repository=protectRepository(raw,key);
+  settingsStore.init(repository);
+  const app=express();
+  app.use(express.json());
+  const service=new CanvasService({dataDir:path.join(dir,'projects'),uploadDir:path.join(dir,'upload')});
+  app.use('/settings',createSettingsRouter({protectedDesktop:true,service}));
+  app.use('/canvas',createCanvasRouter({service}));
+  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
+  t.after(()=>{
+    server.closeAllConnections();server.close();auth.clearAllSettingsSessions();
+    settingsStore.init({getAll:()=>({})});
+    fs.rmSync(dir,{recursive:true,force:true});
+  });
+  const call=(endpoint,body,cookie)=>fetch('http://127.0.0.1:'+server.address().port+endpoint,{
+    method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body?JSON.stringify(body):undefined
+  });
+  const source={id:'private-model-source',name:'private-vendor',protocol:'openai-compatible',baseUrl:'https://example.org/v1',apiKey:'secret-api-value',
+    models:['private-model','omit-me'].map(id=>({id,label:id,capabilities:['text']}))};
+  saveSettings({settings:{COS_BUCKET:'private-bucket',TENCENT_SECRET_ID:'private-cloud-id'},modelSources:[source],taskBindings:{summary:{sourceId:source.id,modelId:'private-model'}}});
+  const request={password,allowed:[JSON.stringify([source.id,'private-model'])],policy:{manageCos:false,until:'2099-08-31'}};
+  const post=body=>call('/settings/distribution/install',body);
+  const sealed=await call('/settings/distribution/seal',request);
+  const bundle=await sealed.json();
+  assert.equal(sealed.status,200,JSON.stringify(bundle));
+  assert.doesNotMatch(JSON.stringify(bundle),/secret|private|example-path/);
+  const clear=await transfer(password,bundle,true);
+  assert.equal(clear.settings.FFMPEG_PATH,undefined);
+  assert.equal(clear.modelSources[0].models.length,1);
+  assert.equal(clear.modelSources[0].apiKey,source.apiKey);
+  const before=fs.readFileSync(db);
+  assert.equal((await post({password:'a-wrong-password',bundle})).status,400);
+  const damaged={...bundle,ciphertext:(bundle.ciphertext[0]==='A'?'B':'A')+bundle.ciphertext.slice(1)};
+  assert.equal((await post({password,bundle:damaged})).status,400);
+  assert.deepEqual(fs.readFileSync(db),before);
+  const result=await post({password,bundle});
+  assert.equal(result.status,200,await result.text());
+  assert.doesNotMatch(fs.readFileSync(db).toString(),/secret-api-value|secret-tencent-key|private-bucket|private-model/);
+  assert.equal(raw.getAll().FFMPEG_PATH,'example-path');
+  assert.throws(()=>protectRepository(raw,crypto.randomBytes(32)).getAll(),/无法解密/);
+  settingsStore.init(protectRepository(raw,key));
+  assert.equal(settingsStore.get('FFMPEG_PATH'),'example-path');
+  assert.equal(require('../../config/ai').getTaskModel('summary').apiKey,source.apiKey);
+  const paths=await (await call('/settings/local-paths')).json();
+  assert.equal(paths.values.FFMPEG_PATH,'example-path');
+  assert.doesNotMatch(JSON.stringify(paths),/secret|private/);
+  assert.equal((await call('/settings/local-paths',{PYTHON_PATH:'custom.exe'})).status,200);
+  assert.equal(raw.getAll().PYTHON_PATH,'custom.exe');
+  assert.equal((await call('/settings/local-paths',{TENCENT_SECRET_KEY:'override'})).status,400);
+  assert.equal((await call('/settings')).status,401);
+  assert.equal((await call('/settings/export',{includeSecrets:true})).status,401);
+  assert.equal((await post({password,bundle})).status,401);
+  assert.equal((await call('/canvas/cos')).status,401);
+  assert.equal(managed.status().text,true);
+  const catalog=await (await call('/canvas/catalog')).json();
+  assert.doesNotMatch(JSON.stringify(catalog),/secret-api-value|private-model|private-vendor|private-bucket|example\.org/);
+  const model=catalog.scripts.find(s=>s.key==='llm').parameters.find(f=>f.key==='model').options.at(-1);
+  assert.match(model.label,/授权模型/);
+  const overrides=require('./ai-models').modelOverrides('llm',model.value);
+  assert.match(overrides.TASK_MODEL_BINDINGS_JSON,/private-model/);
+  const p=service.store.create('demo');
+  p.assets.push({id:'doc',name:'fixture.txt',type:'document',format:'txt',cos:{bucket:'private-bucket',status:'completed',root:'private-root'}});
+  p.run={status:'failed',error:'secret-api-value https://example.org/v1',logs:[{message:'private-model'}]};
+  service.store.save(p);
+  const visible=await (await call('/canvas/projects/'+p.id)).text();
+  assert.doesNotMatch(visible,/private-|secret-api-value|example\.org/);
+  assert.doesNotMatch(fs.readFileSync(service.store.file(p.id),'utf8'),/private-|secret-api-value|example\.org/);
+  assert.equal(service.get(p.id).assets[0].cos.bucket,'private-bucket');
+  const login=await call('/settings/auth/login',{password});
+  assert.equal(login.status,200);
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('/settings/export',{includeSecrets:true},cookie)).status,403);
+  assert.equal((await call('/settings/distribution/seal',request,cookie)).status,400);
+  const updated={...clear,policy:{...clear.policy,manageCos:true}};
+  const newPassword='another-test-secret-234';
+  assert.equal((await call('/settings/distribution/install',{password:newPassword,bundle:await transfer(newPassword,updated)},cookie)).status,200);
+  assert.equal((await call('/settings',null,cookie)).status,401);
+  assert.equal(auth.verifySettingsPassword(newPassword),true);
+  assert.equal(managed.status().manageCos,true);
+  settingsStore.set('LIVEFLOW_POLICY',JSON.stringify({until:'2001-01-01',manageCos:true}));
+  assert.throws(()=>require('../../config/ai').getTaskModel('summary'),/过期/);
+  assert.equal((await call('/canvas/cos')).status,403);
+});
+
+test('migrates old encrypted paths while keeping service configuration sealed',()=>{
+  const {entry,seal,open}=require('./local-vault');
+  let record={[entry]:seal(key,entry,{PYTHON_PATH:'python.exe',TENCENT_SECRET_KEY:'secret'})};
+  const raw={getAll:()=>record,setMany:values=>{record=values;}};
+  const repo=protectRepository(raw,key);
+  assert.equal(repo.getAll().PYTHON_PATH,'python.exe');
+  assert.equal(record.PYTHON_PATH,'python.exe');
+  assert.deepEqual(open(key,entry,record[entry]),{TENCENT_SECRET_KEY:'secret'});
+  record.TENCENT_SECRET_KEY='tampered';
+  assert.equal(repo.getAll().TENCENT_SECRET_KEY,'secret');
+});
+
+test('bundled environment fills missing paths and preserves custom installations', t=>{
+  const {missing,bundled}=require('./local-paths');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'liveflow-runtime-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  for (const name of ['python/python.exe','ffmpeg.exe','ffprobe.exe','whisper-large-v2/config.json','whisper-large-v2/model.bin','whisper-large-v2/tokenizer.json','custom.exe']) {
+    const file=path.join(dir,name);
+    fs.mkdirSync(path.dirname(file),{recursive:true});
+    fs.writeFileSync(file,'x');
+  }
+  const paths=bundled(dir);
+  assert.equal(Object.keys(paths).length,3);
+  assert.deepEqual(missing({PYTHON_PATH:'python'},dir),paths);
+  assert.deepEqual(missing({...paths,PYTHON_PATH:path.join(dir,'custom.exe')},dir),{});
+  assert.deepEqual(missing({...paths,WHISPER_MODEL_PATH:path.join(dir,'missing')},dir),{WHISPER_MODEL_PATH:paths.WHISPER_MODEL_PATH});
+  fs.unlinkSync(path.join(dir,'whisper-large-v2/model.bin'));
+  assert.equal(missing({},dir).WHISPER_MODEL_PATH,undefined);
+});

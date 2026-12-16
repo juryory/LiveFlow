@@ -8,6 +8,7 @@ const config = require('../config');
 const aiConfig = require('../config/ai');
 const logger = require('../utils/logger');
 const { ensureDir, sleep } = require('../utils/helpers');
+const { settingsStore } = require('../config/settingsStore');
 
 const callAI = async (prompt, content, taskKey = 'summary', options = {}) => {
   try {
@@ -32,6 +33,8 @@ const callImageAI = async (prompt, taskKey = 'cover', options = {}) => {
 };
 
 const loadPrompt = (promptName) => {
+  const scopedPrompt = settingsStore.get('CANVAS_NODE_PROMPT');
+  if (typeof scopedPrompt === 'string' && scopedPrompt.trim()) return scopedPrompt;
   const promptPath = path.join(__dirname, '..', 'agent', `${promptName}.md`);
   if (fs.existsSync(promptPath)) {
     return fs.readFileSync(promptPath, 'utf8');
@@ -87,7 +90,7 @@ const generateSummary = async (inputDir, outputDir, taskId = null) => {
 
   const baseNameMatch = files[0]?.match(/^(.*?)-part\d+(?:\+\d+)?\.txt$/);
   const baseName = baseNameMatch?.[1] || '视频';
-  const concurrency = Math.max(1, Math.min(10, Number(config.ai.summaryConcurrency) || 1));
+  const concurrency = Math.max(1, Math.min(20, Number(config.ai.summaryConcurrency) || 1));
   logger.info(`分段总结并发数: ${concurrency}`, taskId);
 
   const outputFiles = new Array(files.length);

@@ -1,0 +1,20 @@
+*{box-sizing:border-box}
+body{margin:0;background:#171a20;color:white}
+.lf-studio.pr-editor{--line:#353a43;--accent:#71e4c6;--canvas:#14171e;--tint:#214239;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(190px,1fr) clamp(240px,35vh,360px);min-width:340px}
+.pr-editor button{font:inherit;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:5px;background:#292f39}
+.pr-editor header{padding:10px 12px;display:grid;gap:7px}
+.pr-editor header>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pr-editor header button{padding:7px;font-size:12px}
+.pr-editor header p{margin:0;color:var(--mint);font-size:12px;max-height:40px;overflow:auto;overflow-wrap:anywhere}
+.pr-editor header small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr-editor audio{width:100%;height:32px}
+.pr-editor .lfx-bottom,.pr-editor .lfx-right{grid-column:1;grid-row:auto;display:flex;min-width:0}
+.pr-editor .lfx-right .lfx-heading{gap:8px;min-height:33px;height:33px;padding:0 12px}
+.pr-editor .cap-line{background:none}
+.pr-editor .cap-line.lfx-current{background:#203633}
+.pr-editor .cap-edit{padding:6px 12px}
+.pr-editor textarea{color:#fff}
+.pr-editor .lfx-tools{flex-wrap:wrap;height:auto;max-height:80px;overflow:auto;padding:5px;gap:4px}
+.pr-editor .lfx-tools b{font-size:12px}
+.pr-editor .pr-empty{padding:24px;grid-row:2/4;color:#bac5d4;line-height:1.8}
+.pr-editor .pr-empty h2{color:white}

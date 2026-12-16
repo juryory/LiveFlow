@@ -58,7 +58,9 @@ app.get('/settings.html', redirectSettingsPageIfUnauthorized, (req, res) => {
 app.use(express.static(path.join(__dirname, 'public')));
 
 // 静态文件访问 - 上传目录
-app.use('/files', express.static(config.server.uploadDir));
+app.use('/files', express.static(config.server.uploadDir, {setHeaders(res, file) {
+  if (/\.html?$/i.test(file)) res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:");
+}}));
 
 // 路由
 const uploadRoutes = require('./routes/upload');
@@ -72,6 +74,9 @@ app.use('/api', workflowRoutes);
 app.use('/api', filesRoutes);
 app.use('/api', settingsRoutes);
 app.use('/api', cosFilesRoutes);
+app.use('/api/canvas/settings', require('./canvas/settings-router').createSettingsRouter());
+app.use('/api/canvas', require('./routes/canvas').createCanvasRouter({settingsUrl: '/settings.html'}));
+app.use('/canvas', express.static(path.join(__dirname, '..', 'web', 'dist')));
 
 // 健康检查
 app.get('/health', (req, res) => {

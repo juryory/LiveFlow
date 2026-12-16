@@ -1,0 +1,105 @@
+/* Financial brand palette: calm slate completion, no red/green status signal. */
+:root {
+  --status-running: #1d4ed8;
+  --status-running-bg: #e8f0ff;
+  --status-running-border: #8cacf2;
+  --status-completed: #334155;
+  --status-completed-bg: #e8edf3;
+  --status-completed-border: #a8b4c2;
+  --status-stale: #92400e;
+  --status-stale-bg: #fff3db;
+  --status-stale-border: #e4bb73;
+}
+
+:root[data-theme='dark'] {
+  --status-running: #93baff;
+  --status-running-bg: #213352;
+  --status-running-border: #42649a;
+  --status-completed: #d5dce6;
+  --status-completed-bg: #303945;
+  --status-completed-border: #647181;
+  --status-stale: #f0c17c;
+  --status-stale-bg: #453421;
+  --status-stale-border: #88663a;
+}
+
+.content-node[data-state='running'], .status-running {
+  --state-color: var(--status-running);
+  --state-bg: var(--status-running-bg);
+  --state-border: var(--status-running-border);
+}
+
+.content-node[data-state='completed'], .status-completed {
+  --state-color: var(--status-completed);
+  --state-bg: var(--status-completed-bg);
+  --state-border: var(--status-completed-border);
+}
+
+.content-node[data-state='stale'], .status-stale {
+  --state-color: var(--status-stale);
+  --state-bg: var(--status-stale-bg);
+  --state-border: var(--status-stale-border);
+}
+
+.content-node {
+  --state-color: var(--muted);
+  --state-bg: var(--soft);
+  --state-border: var(--line);
+  transition: border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.content-node[data-state]:not(.chosen) {
+  border-color: var(--state-border);
+}
+
+.content-node > header {
+  background: color-mix(in srgb, var(--state-bg) 55%, var(--card));
+  border-radius: 9px 9px 0 0;
+  transition: background-color 220ms ease;
+}
+
+.content-node > header > svg {
+  color: var(--state-color);
+  transition: color 220ms ease;
+}
+
+.status {
+  color: var(--state-color, var(--muted));
+  background: var(--state-bg, var(--soft));
+  gap: 4px;
+  transition: color 220ms ease, background-color 220ms ease;
+}
+
+.status-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--state-color);
+  color: var(--state-bg);
+}
+
+.status-spinner {
+  animation: status-spin 1s linear infinite;
+}
+
+@keyframes status-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-spinner { animation: none; }
+  .content-node, .content-node > header, .content-node > header > svg, .status {
+    transition: none;
+  }
+}

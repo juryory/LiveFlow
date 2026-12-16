@@ -1,0 +1,13 @@
+services:
+  liveflow:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - liveflow-data:/var/lib/liveflow
+    environment:
+      LIVEFLOW_EDITION: cloud
+      LIVEFLOW_TRUST_PROXY: '1'
+volumes:
+  liveflow-data:

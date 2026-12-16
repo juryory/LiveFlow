@@ -1,0 +1,35 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>围炉财经 · 12.14 审片</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1220px;background:#131416;color:#f2f2ee;font:15px/1.6 "Microsoft YaHei",sans-serif;padding:0 3vw}header,nav,aside{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{height:84px;border-bottom:1px solid #38383b}strong{font-size:20px;border-left:5px solid #df4545;padding-left:14px}small,aside,span{color:#b6b5bb;font-size:13px}a{color:#f5d0bc;text-decoration:none}main{display:grid;grid-template-columns: minmax(280px,32%) 1fr;gap:4vw;margin:24px 0}video{width:100%;aspect-ratio:9/16;background:black;display:block;max-height:72vh;border-radius:9px}aside{margin-top:10px}p{color:#eeb69d;font-size:14px}select,button{background:#242527;color:inherit;border:1px solid #444348;border-radius:7px;padding:8px;font:inherit;cursor:pointer}section{min-width:0}article{max-height:calc(100vh - 207px);overflow:auto;margin-top:16px;scrollbar-color:#525358 transparent}button{display:flex;width:100%;align-items:center;text-align:left;gap:16px;margin-bottom:8px;border-color:transparent;background:#1d1e21;padding:10px 14px}button:hover{background:#292a2f}button[aria-current=true]{background:#392427;border-color:#c85555}img{width:52px;border-radius:4px}b{display:block;font-size:16px;margin-bottom:6px}em{font-style:normal;color:#f1b59d;margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}i{font:14px monospace;color:#bcbcc2}
+@media(max-width:760px){main{display:block}video{max-height:49vh}article{max-height:none}button{gap:8px;padding:7px}b{font-size:14px}header{height:auto;padding:12px 0}select{font-size:13px}strong{font-size:17px}}
+</style>
+<header><strong>围炉财经　<small>2026.12.14　/　竖屏审片</small></strong><a href="选题清单.csv" download>下载选题清单 ↓</a></header>
+<main><div><video controls playsinline preload="metadata"></video><aside></aside><p></p></div>
+<section><nav><select aria-label="成片时长"><option value="">全部时长</option><option value="短版">短版 30–60 秒</option><option value="长版">长版 超过 60 至 180 秒</option></select><select aria-label="时效"><option value="">全部时效</option></select><select aria-label="内容类型"><option value="">全部类型</option></select><small></small></nav><article></article></section></main>
+<script>
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const rows=DATA_ARRAY, q=s=>document.querySelector(s), v=q('video'),filters=[...document.querySelectorAll('select')],fields=['length','date','kind']
+let active
+function pick(r){
+ active=r
+ v.pause();v.poster=r.id+'.jpg';v.src=r.id+'.mp4'
+ q('aside').innerHTML=r.id+'　截取 '+r.raw+' 秒 → 成片 '+r.sec+' 秒 <a href="'+r.id+'.mp4" download>视频 ↓</a><a href="'+r.id+'.srt" download>字幕 ↓</a>'
+ q('p').textContent=r.note
+ for(const b of document.querySelectorAll('button'))b.setAttribute('aria-current',b.value===r.id)
+}
+function paint(){
+ const list=rows.filter(r=>filters.every((s,i)=>!s.value||r[fields[i]]===s.value))
+ q('nav small').textContent=list.length+' / '+rows.length+' 条'
+ q('article').innerHTML=list.length?'':'无匹配选题，请调整筛选条件。'
+ for(const r of list){
+ const b=document.createElement('button');b.value=r.id
+ b.innerHTML='<i>'+r.id+'</i><img alt="" src="'+r.id+'.jpg"><div><b>'+esc(r.title)+'</b><span>'+[r.name,r.date,r.kind].map(esc).join('　')+'</span></div><em>'+r.sec.toFixed(2)+' 秒</em>'
+ b.onclick=()=>{pick(r);v.play().catch(()=>{})}
+ q('article').append(b)
+ }
+ if(!list.length){v.pause();v.removeAttribute('src');v.removeAttribute('poster');v.load();q('aside').innerHTML=q('p').textContent='';active=null}
+ else pick(list.includes(active)?active:list[0])
+}
+filters.forEach((s,i)=>{if(i)for(const label of new Set(rows.map(r=>r[fields[i]])))s.add(new Option(label,label));s.onchange=paint})
+paint()
+</script></html>

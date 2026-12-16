@@ -9,8 +9,8 @@ module.exports = {
   get server() {
     return {
       port: parseInt(s.get('PORT', 3000)),
-      uploadDir: path.join(__dirname, '..', 'upload'),
-      dataDir: path.join(__dirname, '..', 'data')
+      uploadDir: require('./runtime').runtime().uploadDir,
+      dataDir: require('./runtime').runtime().dataDir
     };
   },
 
@@ -65,14 +65,14 @@ module.exports = {
     return {
       temperature: parseFloat(s.get('AI_TEMPERATURE', 0.7)),
       topP: parseFloat(s.get('AI_TOP_P', 0.8)),
-      maxTokens: parseInt(s.get('AI_MAX_TOKENS', 4096)),
+      maxTokens: parseInt(s.get('AI_MAX_TOKENS', 312000)),
       textTimeoutMs: parseInt(s.get('AI_TEXT_TIMEOUT_MS', 600000)),
       imageTimeoutMs: parseInt(s.get('AI_IMAGE_TIMEOUT_MS', 300000)),
       // HTML 长图输出很长，普通 4096 会截断；单独放开上限
-      htmlMaxTokens: parseInt(s.get('HTML_MAX_TOKENS', 16000)),
+      htmlMaxTokens: parseInt(s.get('HTML_MAX_TOKENS', 312000)),
       retryCount: parseInt(s.get('AI_RETRY_COUNT', 3)),
       retryDelay: parseInt(s.get('AI_RETRY_DELAY', 1000)),
-      summaryConcurrency: parseInt(s.get('AI_SUMMARY_CONCURRENCY', 10)),
+      summaryConcurrency: parseInt(s.get('AI_SUMMARY_CONCURRENCY', 20)),
       // 生图尺寸：普通配图 / 生图文章配图 各一份，非法值自动回退，避免脏值导致生图崩溃
       imageSizeCover: normalizeImageSize(s.get('IMAGE_SIZE_COVER', '1024x1024'), '1024x1024'),
       imageSizeImageArticle: normalizeImageSize(s.get('IMAGE_SIZE_IMAGE_ARTICLE', '1024x1536'), '1024x1536')
@@ -104,7 +104,8 @@ module.exports = {
       deepfilterBin: s.get('DEEPFILTER_BIN', ''),
       deepfilterAttenLimit: parseInt(s.get('DEEPFILTER_ATTEN_LIMIT', 0)) || 0,
       deepfilterTimeoutMs: parseInt(s.get('DEEPFILTER_TIMEOUT_MS', 2400000)) || 2400000,
-      // DFN 单线程，切成多段并行可近线性提速。默认 2：留出核心给同时运行的主工作流
+      deepfilterSegmentSeconds: Math.max(5, Math.min(300, parseInt(s.get('DEEPFILTER_SEGMENT_SECONDS', 30)) || 30)),
+      // 有效音频片段的最大并发数；默认 2，给同时运行的主工作流保留资源。
       deepfilterChunks: Math.max(1, Math.min(4, parseInt(s.get('DEEPFILTER_CHUNKS', 2)) || 2)),
       highpass: parseInt(s.get('AUDIO_HIGHPASS', 120)),
       lowpass: parseInt(s.get('AUDIO_LOWPASS', 13000))

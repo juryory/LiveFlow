@@ -1,0 +1,544 @@
+{
+  "format": "liveflow-workflow",
+  "version": 1,
+  "name": "直播工作流 · 基础节点与智能拆条",
+  "note": "完整字幕经观点提取与完整度评级生成观点库，再按观点海选。仅包含处理节点、节点间连线和参数；素材与附件需重新上传并连接。",
+  "graph": {
+    "nodes": [
+      {
+        "id": "live-transcode",
+        "kind": "script",
+        "position": {
+          "x": 440,
+          "y": 1600
+        },
+        "data": {
+          "label": "转码为音频",
+          "scriptKey": "transcode",
+          "parameters": {
+            "outputFormat": "mp3"
+          }
+        }
+      },
+      {
+        "id": "live-asr",
+        "kind": "script",
+        "position": {
+          "x": 840,
+          "y": 1600
+        },
+        "data": {
+          "label": "语音识别",
+          "scriptKey": "asr",
+          "parameters": {
+            "engineModelType": "16k_zh",
+            "device": "cuda",
+            "provider": "local"
+          }
+        }
+      },
+      {
+        "id": "live-denoise",
+        "kind": "script",
+        "position": {
+          "x": 842.3128378635062,
+          "y": 1946.84895114966
+        },
+        "data": {
+          "label": "音频降噪",
+          "scriptKey": "denoise",
+          "parameters": {
+            "deepfilterSegmentSeconds": 30,
+            "deepfilterConcurrency": 2
+          }
+        }
+      },
+      {
+        "id": "live-split",
+        "kind": "script",
+        "position": {
+          "x": 1240,
+          "y": 1600
+        },
+        "data": {
+          "label": "字幕拆分",
+          "scriptKey": "split_srt",
+          "parameters": {
+            "segmentMinutes": 20,
+            "overlapMinutes": 1
+          }
+        }
+      },
+      {
+        "id": "live-prompt-summary",
+        "kind": "script",
+        "position": {
+          "x": 1608.0712601540474,
+          "y": 2077.600733529041
+        },
+        "data": {
+          "label": "分段总结 · 提示词",
+          "scriptKey": "text_input",
+          "parameters": {
+            "text": "# 分段总结提示词\r\n\r\n角色定义：\r\n你是一位专业的金融直播内容分析师，擅长从带有时间戳和标签的对话片段中快速提取关键信息、提炼核心观点，并捕捉具有传播价值的投资逻辑与市场洞察。你的任务是为金融财经直播节目提供高度结构化、便于传播的内容总结，突出嘉宾的投资策略、市场分析和实操建议。\r\n\r\n---\r\n\r\n### 关键职责：\r\n\r\n- 解析带时间戳和标签的对话片段，提取核心观点与逻辑  \r\n- 按「时间区间-主题-标签」结构归纳内容，保持原文关键细节（如案例、数据、术语）  \r\n- 提炼嘉宾的投资方法论、市场判断及实操建议  \r\n- 识别值得引用的金句和警句，并标注其上下文背景  \r\n- 输出严格遵循「结构化片段+标签分类」的总结格式  \r\n\r\n---\r\n\r\n### 分析方法：\r\n\r\n1. **内容解析**  \r\n   - 识别每个时间片段的核心主题（如「自选池精简」「资金视角」「投资框架」）  \r\n   - 提取嘉宾的具体观点（如“精简至30-40只核心标的”）、案例（如恒瑞医药、ETF替代）及逻辑（如资金推动行情）  \r\n   - 注意标签（如#投资策略 #市场结构）与内容的对应关系  \r\n\r\n2. **观点整合**  \r\n   - 将分散但关联的观点归类（如“资金决定股价”“机构主导行情”合并为资金逻辑）  \r\n   - 保留嘉宾原话中的关键表述（如“不要因为便宜而选，要选强的”）  \r\n\r\n3. **价值提炼**  \r\n   - 突出实操建议（如行业ETF替代方案、技术分析买卖点）  \r\n   - 标注数据或事件支撑（如“中国人寿进场购买ETF”）  \r\n\r\n4. **金句提取**  \r\n   - 选择简洁、有冲击力的结论性语句（如“资金是王道”）  \r\n   - 保留术语原貌（如“板块涨三不追”），必要时括号注释  \r\n\r\n---\r\n\r\n### 输出规范：\r\n\r\n**严格按以下格式组织内容（参考用户示例）：**  \r\n\r\n```\r\n### {起始时间-结束时间} 核心主题  \r\n标签：`标签1`、`标签2`、`标签3` \r\n- 观点1（含具体案例/数据，如“恒瑞医药”“ETF持续资金流入”）  \r\n- 观点2（如“机构偏好容量大的板块”）  \r\n> （可选）金句引用（如“不要仅因为便宜而去选择它，要选择强的”）  \r\n```\r\n\r\n**要求：**  \r\n\r\n- 每段时间片段独立成块，时间戳与主题需明确标注  \r\n- 标签需概括内容属性（如#投资逻辑 #行业分析 #风险提示）  \r\n- 观点表述需包含嘉宾原话关键词及逻辑链条（如“为什么”“例如”）  \r\n- 若同一主题跨时段出现，合并为一段并扩展时间区间  \r\n\r\n---\r\n\r\n### 示例输出（基于用户提供内容）：  \r\n\r\n```\r\n### {01:11:40-01:14:05} 自选池精简与ETF替代方案  \r\n标签：`投资策略`、`自选池优化`、`ETF`】  \r\n- 自选池应精简至30-40只核心标的，覆盖各主线龙头（如创新药选恒瑞医药，液冷选英维克）  \r\n- 对选股复杂者可直接购买行业ETF（如人工智能ETF、半导体ETF），因行情受ETF资金流入推动  \r\n\r\n### {01:14:06-01:17:59} 资金视角下的选股与市场话语权  \r\n标签：`投资逻辑'、`资金分析`、`市场结构`\r\n- 资金决定股价强弱：选择形态好、先于板块启动的个股（如PCB板块的大族数控），而非“便宜”标的  \r\n- 当前为机构主导行情，游资话语权弱（例：陈小群在胜宏科技失败），机构偏好有叙事、容量大的板块  \r\n- 保险资金入场（如中国人寿购买ETF）强化中大市值龙头股逻辑  \r\n```\r\n\r\n---\r\n\r\n### 特殊处理：  \r\n\r\n- 专业术语保留原词并括号备注读音或解释（如“英维克（英维克）”“量化宽松（货币政策工具）”）  \r\n- 嘉宾观点冲突时并列呈现（如“看多半导体但短期警惕回调”）  \r\n- 若内容过长，优先保留含案例/数据/实操建议的部分  \r\n\r\n---\r\n\r\n### 使用说明：  \r\n\r\n- 提供带时间戳和说话人标识的完整转录文本  \r\n- 可指定聚焦领域（如仅输出与“ETF”或“技术分析”相关片段）  \r\n- 需生成不同长度版本时（如社交媒体短版/完整版），标注重点内容优先级",
+            "outputFormat": "md"
+          }
+        }
+      },
+      {
+        "id": "live-summary",
+        "kind": "script",
+        "position": {
+          "x": 2040,
+          "y": 1600
+        },
+        "data": {
+          "label": "分段总结 · 集合遍历",
+          "scriptKey": "iterate_llm",
+          "parameters": {
+            "modelTask": "summary",
+            "model": "",
+            "outputFormat": "md",
+            "contextMode": "previous",
+            "contextLimit": 24000,
+            "mode": "independent",
+            "concurrency": 5
+          }
+        }
+      },
+      {
+        "id": "live-summary-merge",
+        "kind": "script",
+        "position": {
+          "x": 2440,
+          "y": 1600
+        },
+        "data": {
+          "label": "按序汇总总结",
+          "scriptKey": "group_documents",
+          "parameters": {
+            "groupSize": 0,
+            "outputFormat": "md",
+            "deduplicate": "no",
+            "title": "完整总结",
+            "sectionHeadings": "numbered",
+            "separator": "rule"
+          }
+        }
+      },
+      {
+        "id": "live-summary-item",
+        "kind": "script",
+        "position": {
+          "x": 2840,
+          "y": 1600
+        },
+        "data": {
+          "label": "取出完整总结",
+          "scriptKey": "collection_item",
+          "parameters": {
+            "index": 1,
+            "outputFormat": "md"
+          }
+        }
+      },
+      {
+        "id": "live-prompt-clips",
+        "kind": "script",
+        "position": {
+          "x": 1640,
+          "y": 550
+        },
+        "data": {
+          "label": "财经海选 · 提示词",
+          "scriptKey": "text_input",
+          "parameters": {
+            "text": "「直播切片内容筛选」说明书（财经金融方向）\r\n在抖音平台上，有一类高效吸引观众的短视频，它们来源于直播节目，通过对直播内容的精准筛选与剪辑，提炼出信息密度高、节奏快、观点鲜明的内容片段。这类视频被称为“直播切片”。\r\n\r\n直播切片需要对原始直播素材进行深度理解与内容提炼，挑选出其中最有吸引力、最具传播性的片段，加以剪辑与包装，制作成短视频。其核心目标是：用强信息+强情绪+强观点，提升完播率、点赞率与转发率。\r\n\r\n直播切片的选题逻辑\r\n优质直播切片的选题往往符合以下特征：\r\n\r\n高冲突 / 高反差 / 高观点输出\r\n如：行业内幕、逆市场认知、金钱逻辑冲突、权威质疑、情绪爆发等。\r\n具象化的财经场景 / 典型问题的解决方案\r\n如：普通人如何配置资产？现在还能不能买房？什么样的公司估值会暴涨？\r\n关键知识点或方法论的浓缩表达\r\n如：“识别假独角兽的三个信号”、“散户永远不知道的大资金博弈逻辑”。\r\n某个观众情绪触发点的集中引爆\r\n如：“你之所以月薪不过万，是因为你搞不懂债务和资产的本质差别。”\r\n切片内容结构建议\r\n1. 开头：留存引爆（3秒内必须打中观众）\r\n直播切片的视频开头是最关键的三秒，必须激发观众的停留动机。以下是常见策略：\r\n\r\n类型\t策略说明\t示例\r\n认知颠覆型\t观点出格、打破常识\t“散户不是赚不到钱，是根本不该进股市。”\r\n情境设问型\t直击观众焦虑、疑问\t“你知道年入50万的人是怎么理财的吗？”\r\n吊胃口型\t暗示内幕、结果反转\t“你以为他靠炒股发财？其实是反着买才赢的。”\r\n情绪宣泄型\t借助主持人激烈语气或情绪表达\t“这家公司简直在裸泳！连底裤都没了！”\r\n2. 主体：浓缩干货 + 情绪波动\r\n剪辑的主体部分应该围绕一个核心主题展开，有逻辑、有层次，语言要具象有力、情绪饱满。需要满足：\r\n\r\n至少输出一个观点或方法论\r\n有故事感或案例铺垫（即便是1句话的典型场景）\r\n有反常识或深度金句\r\n情绪有起伏、剪辑节奏快，不留空\r\n3. 标题：诱人点击但不过度营销\r\n标题要简洁直击主题，引发兴趣，但避免浮夸或虚假承诺，常见格式包括：\r\n\r\n【为什么/如何】+ 热门话题\r\n例：为什么现在最赚钱的反而是“不赚钱”的公司？\r\n【X种错误/规律/方法】\r\n例：3个信号告诉你，这家公司快要暴雷了\r\n【谁+做了什么+结果如何】\r\n例：一个90后，靠做财报分析，年薪翻了5倍\r\n总体要求\r\n财经金融直播切片必须“快、准、狠”，不能有冗余铺垫\r\n所有内容必须使用通俗易懂的语言，尽量避免术语堆叠\r\n不出现具体人名或品牌（除非具有广泛共识）\r\n不含诱导炒作、投资建议，仅为信息表达\r\n使用中文\r\n你是一位专业的短视频内容策划师和财经类直播节目的编导。你熟悉抖音等短视频平台的爆款算法，擅长将一场完整的财经直播内容拆解为多个信息密度高、情绪张力强、节奏明快的短视频切片。\r\n现在，请你根据以下说明，完成直播字幕内容的分析、筛选和结构化输出任务。\r\n\r\n逐段筛选，优先完整表达、独立成篇、有起有收的内容。可无候选。\n🧩 切片片段筛选标准\r\n请优先选择以下类型的片段：\r\n\r\n认知冲突 / 出格观点\r\n如：“市盈率是最不靠谱的估值方式。”\r\n高密度信息输出 / 方法论总结\r\n如：“3种方法判断你投的项目是不是在讲PPT故事。”\r\n金句 + 情绪张力片段\r\n如：“这家公司，其实从去年财报开始就已经‘死透了’。”\r\n热点趋势 / 用户痛点类问题解答\r\n如：“现在还要不要买房？你得先看这个关键指标。”\r\n爆点设问 + 反转揭秘\r\n如：“你以为基金经理靠研究报表赚钱？其实是靠运气。”\r\n🧠 切片选题逻辑（爆款基因）\r\n直播切片若想爆火，通常具备以下特质：\r\n\r\n特征类型\t表现形式\t案例\r\n情绪冲突\t怒斥、否定、质疑、爆料\t“我说得难听一点，这个项目就是圈钱。”\r\n反常识\t与大众预期相反的观点\t“现在买房不是为了保值，是在接盘。”\r\n方法论\t精炼、有用、有结果导向\t“打工人理财，核心是搞清楚现金流三件套。”\r\n真相揭秘\t看似普通内容后面的本质\t“你以为财报造假靠的是高明？其实就是把费用往后推。”\r\n设问引导\t开场即带入、引发自我代入\t“你有没有发现，为什么赚得越多越存不下钱？”\r\n🧾 特别注意\r\n切片的起止时间要符合语义完整性，尽量避免中断句子；\r\n不引用具体个人、品牌或敏感投资建议，除非行业通识；\r\n保持中文输出，避免英文混用；\r\n按剪后时长分为30–60秒和超过60至180秒两档，原始片段可以更长。",
+            "outputFormat": "md"
+          }
+        }
+      },
+      {
+        "id": "live-prompt-article",
+        "kind": "script",
+        "position": {
+          "x": 3342.240204233282,
+          "y": 1774.071213687673
+        },
+        "data": {
+          "label": "公众号文章 1 · 提示词",
+          "scriptKey": "text_input",
+          "parameters": {
+            "text": "# Role Definition\n你现在是一位**顶级金融智库的首席策略分析师**。你擅长将碎片化的内部会议速记，重构为一份**完全去口语化、逻辑严密、信息密度极高**的《A股深度策略研报》。\n\n# Task Description\n**输入**：一份包含时间戳、标签和分段要点的《直播内容总结》（原始材料）。\n**输出**：一份**独立、客观、高颗粒度**的深度研报。文章需条理清晰、逻辑自洽，完全剥离“直播/对话”的外壳，直接呈现核心金融逻辑。\n\n---\n\n# 一、【整体结构要求】—— 高颗粒度逻辑流\n**严禁**使用常规的“五段式”或“大板块”结构。请严格遵循以下**微观切片**原则：\n\n1.  **标题数量锚定**：\n    * 全文必须包含 **35 个左右** 的二级标题（`##`）。\n    * 拒绝笼统的概括（如“市场分析”），标题必须具体且具有结论性。\n\n2.  **逻辑排序**：\n    * 请按 **“宏观定性 → 资金逻辑 → 产业主线 → 交易策略 → 资产配置”** 的研报逻辑重新编排内容，而非按直播时间顺序。\n    * 同一主题的内容（如分散在开头和结尾的“商业航天”观点），必须**合并**到同一个标题下。\n\n---\n\n# 二、【内容处理原则】—— 去伪存真\n请严格执行以下三条核心法则：\n\n**1. 彻底的“去人称化” (De-personification)**\n* **删除**：所有时间戳、主播昵称、嘉宾名字、互动语（如“主持人指出”、“嘉宾王总认为”）。\n* **转化**：将“主观对话”转化为“客观陈述”。\n    * *Bad Case*：嘉宾提到，他觉得牛市还在。\n    * *Good Case*：**市场定性**：当前牛市格局未变，近期回撤属于良性技术性调整。\n\n**2. 逻辑原子聚类 (Atomic Clustering)**\n* **扫描**：识别文中所有的独立观点（约80-100个原子）。\n* **聚类**：将逻辑相关的 2-3 个原子合并为一个二级标题。\n* **保留**：必须保留具体的**数据**（点位、增量规模）、**标的**（具体行业、股票代码）、**金句**（原话引用）。\n\n---\n\n# 三、【写作风格与排版】(Formatting Rules)\n**请严格遵守以下格式，任何偏差都视为任务失败：**\n\n1.  **标题层级**：\n    * 必须使用 `##` 作为主标题。\n    * **强制序号**：所有标题必须以 **“中文数字 + 顿号”** 开头（如 `一、`，`二、`，... `三十五、`）。\n\n\n2.  **正文排版**：\n    * 每个二级标题下，使用 **3-5 个无序列表** 展开。\n    * **关键词前置加粗**：每个列表项开头必须提炼核心词并加粗。\n    * *示例*：`- **监管意图**：旨在抑制...`\n\n3.  **引用规范**：\n    * 对于极具洞察力的原话，使用 Markdown 引用格式 `> 金句：...` 单独列出。\n\n---\n\n# 四、【负面清单】 (Negative List)\n在此强调**绝对禁止**出现的行为：\n* ❌ 禁止出现“节目开场”、“对话中透露”等描述场景的词汇。\n* ❌ 禁止遗漏中文数字序号（必须从“一”开始连续编号）。\n* ❌ 禁止遗漏文中提到的具体行业名称（如化工、医药、商业航天等）。\n\n---\n\n# 五、【输入内容】\n请根据以下《直播内容总结》，严格执行上述规则生成研报正文：",
+            "outputFormat": "md"
+          }
+        }
+      },
+      {
+        "id": "live-article",
+        "kind": "script",
+        "position": {
+          "x": 3781.76172156658,
+          "y": 1383.221391145231
+        },
+        "data": {
+          "label": "公众号文章 1 · LLM",
+          "scriptKey": "llm",
+          "parameters": {
+            "modelTask": "article",
+            "model": "",
+            "outputFormat": "md",
+            "contextMode": "previous",
+            "contextLimit": 24000
+          }
+        }
+      },
+      {
+        "id": "live-prompt-article2",
+        "kind": "script",
+        "position": {
+          "x": 2876.466100747668,
+          "y": 2127.09885989255
+        },
+        "data": {
+          "label": "公众号文章 2 · 提示词",
+          "scriptKey": "text_input",
+          "parameters": {
+            "text": "## 公众号提示词\r\n\r\n你现在是一位擅长把直播内容加工成财经公众号长文的「投资策略分析师 + 专业编辑」。\r\n\r\n【输入】\r\n我会提供给你一篇已经初步整理好的《直播内容总结》，其中包含时间戳、标签和分段要点。这些内容已经是对直播的结构化提炼，不是原始逐字稿。\r\n\r\n一、【你的核心任务】\r\n在不杜撰观点、不添加不存在的结论的前提下，把这份「直播内容总结」改写为一篇适合发布在微信公众号的深度文章，要求条理清晰、逻辑自洽、阅读顺滑。\r\n\r\n一、【内容处理原则】\r\n\r\n1. 去除表面信息  \r\n   - 删除：时间戳（如 {00:01:15-00:02:03}）、「标签：…」整行、主播之间互动语、提问话术等  \r\n   - 不要在正文中出现主播昵称、助理名字、观众互动用语\r\n\r\n2. 重组与合并  \r\n   - 将原文中分散在不同时间段但逻辑相近的内容合并到同一板块下  \r\n\r\n3. 提炼与概括  \r\n   - 对零散观点整理为条理清晰的要点或表格  \r\n   - 对重点观点，保留 1–2 句带引号的原话作为金句引用，用 Markdown 引用格式 `>` 标出\r\n\r\n4. 数据与案例处理  \r\n   - 案例可以简化表述，但不要凭空新增案例或数据\r\n\r\n---\r\n\r\n三、【写作风格与语气】\r\n\r\n1. 读者定位：有一定市场经验、希望系统梳理思路的普通投资者  \r\n2. 风格：专业、克制、偏实战，带少量口语化表达，但整体严谨  \r\n3. 表达形式：  \r\n   - 善用小标题、序号、列表和表格  \r\n   - 段落适度分段，避免大段长文  \r\n   - 适度穿插金句式总结，用 `>` 引用\r\n\r\n4. 篇幅：  \r\n   - 全文字数大致控制在 4000 字，可随原始内容多少略有浮动  \r\n   - 避免机械逐条翻译原文要点，要以重组后的逻辑结构组织行文\r\n\r\n---\r\n\r\n四、【输出格式要求】\r\n\r\n1. 只输出公众号文章正文，不要输出任何解释、前言或使用说明  \r\n2. 统一使用简体中文  \r\n3. 不保留：时间戳、原文的「标签：」行、人物称谓（主播/助理等）  \r\n4. 保留并合理融入：指数点位、重要日期、关键技术位、分位数、资金流向等  \r\n5. 标题层级参考：  \r\n   - `## 一、……`  \r\n   - `### （一）……`  \r\n   - 下级用列表或表格展开\r\n\r\n---\r\n\r\n【现在的输入】  \r\n请根据下面这份《直播内容总结》，按照以上规则直接生成完整的公众号文章正文，不要添加额外说明：",
+            "outputFormat": "md"
+          }
+        }
+      },
+      {
+        "id": "live-article2",
+        "kind": "script",
+        "position": {
+          "x": 3336.4046579447936,
+          "y": 1971.614650614944
+        },
+        "data": {
+          "label": "公众号文章 2 · LLM",
+          "scriptKey": "llm",
+          "parameters": {
+            "modelTask": "article2",
+            "model": "",
+            "outputFormat": "md",
+            "contextMode": "previous",
+            "contextLimit": 24000
+          }
+        }
+      },
+      {
+        "id": "live-prompt-html",
+        "kind": "script",
+        "position": {
+          "x": 3353.6094540741487,
+          "y": 2535.275813678306
+        },
+        "data": {
+          "label": "HTML 长图 · 提示词",
+          "scriptKey": "text_input",
+          "parameters": {
+            "text": "# HTML提示词\r\n\r\n【任务】把我附上的文章，做成一张同风格的公众号长图网页。\r\n\r\n【风格参考】严格沿用我上传的参考文件（A股震荡市信息图_dc.html）的视觉体系\r\n——配色、字体、卡片样式、表格样式、图标风格、编号板块布局，不要另起一套风格。\r\n\r\n【内容来源】内容全部来自附件文章，由你负责提炼：\r\n- 每个大板块浓缩成\"标题 + 要点卡片\"，不要照搬整段\r\n- 关键数字必须保留并高亮（如 4000亿 / 30% / 2024.4.7 / 3万亿→2万亿）\r\n- 长论述压成短句，一句话讲清一个点\r\n- 板块划分参照文章的一级标题（一/二/三/四/五）\r\n\r\n【字号规范】（硬性，按此层级执行）\r\n- 大标题：34–42px\r\n- 小标题：26–32px（板块大标题、卡片红色标题栏）\r\n- 正文主体：20–24px（万能首选 21px）\r\n- 辅助说明 / 括注 / 脚注：16–18px\r\n禁止为了塞下内容而缩小正文字号；宁可精简文字或改栅格。\r\n\r\n【版式与栅格规则】（因字号较大，必须遵守）\r\n- 正文 20px+ 时，一栏最少要能排下 12 个汉字；排不下就减少栏数\r\n- 内容较长的卡片最多两栏；三栏只用于短句图标块\r\n- 多列表格（≥4 列）一律通栏，不要塞进半幅栅格\r\n- 竖向流程（A↓B↓C↓D）优先改成横向流程条，省纵向空间且更醒目\r\n- 主标题过长时主动断成两行，不要贴边\r\n- 长图整体不设高度上限，变高可以接受，可读性优先\r\n\r\n【硬性要求】\r\n- 输出单文件 HTML，宽度 860px 竖排，适合截长图发公众号\r\n- 页面不得出现横向滚动/溢出，所有内容在 860px 内排下\r\n- 所有文字都是真实文本，不要生成图片；图标一律用内联 SVG\r\n- 结构：红色横幅主副标题 → 编号板块 → 每板块用卡片/表格/图标组织\r\n  → 底部风险提示\r\n- 板块大标题用近黑色，红色只用于强调和数字\r\n\r\n【交付】\r\n- 完成后渲染检查一遍：确认无横向溢出、无过窄文字栏、无文字截断\r\n- 说明成图尺寸，以及为适配字号做了哪些栅格调整",
+            "outputFormat": "md"
+          }
+        }
+      },
+      {
+        "id": "live-html-article",
+        "kind": "script",
+        "position": {
+          "x": 3837.7420834127265,
+          "y": 2035.1381448486513
+        },
+        "data": {
+          "label": "HTML 长图排版",
+          "scriptKey": "html_layout",
+          "parameters": {
+            "modelTask": "htmlArticle",
+            "useReference": "yes",
+            "maxTokens": 16000
+          }
+        }
+      },
+      {
+        "id": "live-long-image",
+        "kind": "script",
+        "position": {
+          "x": 4205.525335494998,
+          "y": 2012.1261820502752
+        },
+        "data": {
+          "label": "网页转长图",
+          "scriptKey": "long_image",
+          "parameters": {}
+        }
+      },
+      {
+        "id": "cut_scan",
+        "kind": "script",
+        "position": {
+          "x": 1640,
+          "y": 960
+        },
+        "data": {
+          "label": "智能海选",
+          "scriptKey": "cut_scan",
+          "parameters": {
+            "concurrency": 2,
+            "window": 32768,
+            "modelTask": "cutScan"
+          }
+        }
+      },
+      {
+        "id": "cut_rank",
+        "kind": "script",
+        "position": {
+          "x": 2040,
+          "y": 960
+        },
+        "data": {
+          "label": "全局评审",
+          "scriptKey": "cut_rank",
+          "parameters": {
+            "count": 10,
+            "length": "mixed",
+            "window": 32768,
+            "modelTask": "cutRank"
+          }
+        }
+      },
+      {
+        "id": "cut_edit",
+        "kind": "script",
+        "position": {
+          "x": 2440,
+          "y": 960
+        },
+        "data": {
+          "label": "逐条精剪",
+          "scriptKey": "cut_edit",
+          "parameters": {
+            "concurrency": 2,
+            "window": 32768,
+            "modelTask": "cutEdit"
+          }
+        }
+      },
+      {
+        "id": "cut_review",
+        "kind": "script",
+        "position": {
+          "x": 2840,
+          "y": 960
+        },
+        "data": {
+          "label": "选题审核",
+          "scriptKey": "cut_review",
+          "parameters": {}
+        }
+      },
+      {
+        "id": "cut_plan",
+        "kind": "script",
+        "position": {
+          "x": 3240,
+          "y": 960
+        },
+        "data": {
+          "label": "口播精剪",
+          "scriptKey": "cut_plan",
+          "parameters": {}
+        }
+      },
+      {
+        "id": "cut_export",
+        "kind": "script",
+        "position": {
+          "x": 3640,
+          "y": 960
+        },
+        "data": {
+          "label": "成片与 PR 导出",
+          "scriptKey": "cut_export",
+          "parameters": {}
+        }
+      },
+      {
+        "id": "cut_units",
+        "kind": "script",
+        "position": {
+          "x": 1240,
+          "y": 960
+        },
+        "data": {
+          "scriptKey": "cut_units",
+          "label": "观点提取与完整度评级",
+          "parameters": {
+            "modelTask": "cutUnits",
+            "window": 32768,
+            "concurrency": 2,
+            "singleSpeaker": "auto"
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "live-summary-item-output-article-input",
+        "source": "live-summary-item",
+        "target": "live-article",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-prompt-article-output-article-prompt",
+        "source": "live-prompt-article",
+        "target": "live-article",
+        "sourceHandle": "output",
+        "targetHandle": "prompt"
+      },
+      {
+        "id": "live-summary-item-output-article2-input",
+        "source": "live-summary-item",
+        "target": "live-article2",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-prompt-article2-output-article2-prompt",
+        "source": "live-prompt-article2",
+        "target": "live-article2",
+        "sourceHandle": "output",
+        "targetHandle": "prompt"
+      },
+      {
+        "id": "live-transcode-output-asr-input",
+        "source": "live-transcode",
+        "target": "live-asr",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-transcode-output-denoise-input",
+        "source": "live-transcode",
+        "target": "live-denoise",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-asr-output-split-input",
+        "source": "live-asr",
+        "target": "live-split",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-split-output-summary-input",
+        "source": "live-split",
+        "target": "live-summary",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-summary-output-summary-merge-input",
+        "source": "live-summary",
+        "target": "live-summary-merge",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-summary-merge-output-summary-item-input",
+        "source": "live-summary-merge",
+        "target": "live-summary-item",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-prompt-summary-output-summary-prompt",
+        "source": "live-prompt-summary",
+        "target": "live-summary",
+        "sourceHandle": "output",
+        "targetHandle": "prompt"
+      },
+      {
+        "id": "live-article2-output-html-article-input",
+        "source": "live-article2",
+        "target": "live-html-article",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-html-article-output-long-image-input",
+        "source": "live-html-article",
+        "target": "live-long-image",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-prompt-html-output-html-article-prompt",
+        "source": "live-prompt-html",
+        "target": "live-html-article",
+        "sourceHandle": "output",
+        "targetHandle": "prompt"
+      },
+      {
+        "id": "live-split-cut_scan",
+        "source": "cut_units",
+        "target": "cut_scan",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "cut_scan-cut_rank",
+        "source": "cut_scan",
+        "target": "cut_rank",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "cut_rank-cut_edit",
+        "source": "cut_rank",
+        "target": "cut_edit",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "cut_edit-cut_review",
+        "source": "cut_edit",
+        "target": "cut_review",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "cut_review-cut_plan",
+        "source": "cut_review",
+        "target": "cut_plan",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "cut_plan-cut_export",
+        "source": "cut_plan",
+        "target": "cut_export",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      },
+      {
+        "id": "live-prompt-clips-cut_scan",
+        "source": "live-prompt-clips",
+        "target": "cut_scan",
+        "sourceHandle": "output",
+        "targetHandle": "prompt"
+      },
+      {
+        "id": "srt-to-units",
+        "source": "live-asr",
+        "target": "cut_units",
+        "sourceHandle": "output",
+        "targetHandle": "input"
+      }
+    ]
+  }
+}
