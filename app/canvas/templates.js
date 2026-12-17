@@ -5,7 +5,7 @@ const {promptPreview} = require('./parameters');
 const templates = [{
   key: 'live_universal', label: '直播工作流 · 基础节点版',
   description: '一次识别，同步生成总结、两篇文章和智能选片清单，长图可选。',
-  scriptCount: 17, optionalLongImage: true, optionalLongImageNodeCount: 3, defaultLongImage: true
+  scriptCount: 17, optionalLongImage: true, optionalLongImageNodeCount: 3, defaultLongImage: require('../../config/runtime').runtime().local
 }, {
   key: 'live_llm', label: '直播工作流 · 通用 LLM',
   description: '通用 LLM 与批量节点预接直播链路；提示词、附件和模型可逐节点调整，按原序合并多段结果。',
@@ -39,7 +39,7 @@ function buildTemplateGraph(key, options = {}, sourceAsset = null) {
   }
   if (key === 'live_universal') {
     const normalized=normalizeTemplateOptions(options);
-    return require('./universal-template').buildUniversalLiveGraph({...normalized,includeLongImage:options.includeLongImage!==false},sourceAsset);
+    return require('./universal-template').buildUniversalLiveGraph({...normalized,includeLongImage:options.includeLongImage ?? templates.find(t=>t.key===key).defaultLongImage},sourceAsset);
   }
   if (key === 'live_llm') return buildLlmLiveGraph(options, sourceAsset);
   if (key !== 'live') fail('工作流模板不存在');

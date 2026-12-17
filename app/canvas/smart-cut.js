@@ -143,7 +143,7 @@ async function propose(doc,p,workDir,taskId,api){
   return {...doc,rows,guests,date:match?match.slice(1).join('-'):'',local:p.mode==='local'};
 }
 async function execute({key,input,prompt,transcript,source,parameters:p,taskId,workDir}){
-  check(require('../../config/runtime').runtime().local,'直播拆条需要本地运行环境');
+  check(require('./capabilities').supportsScript(key),'服务器版只支持智能打点，不支持本地识别、剪辑或工程导出');
   const asset=(file,format='json',outputPort='output',collection=false)=>({path:file,type:'document',format,outputPort,collection});
   const save=(name,data)=>{const file=path.join(workDir,name+'.json');fs.writeFileSync(file,JSON.stringify(data));return asset(file);};
   if(key==='cut_speech'){

@@ -57,8 +57,13 @@ function parameterSchema(key) {
   }
   let universal = require('./universal-parameters').universalSchema(key);
   if (key === 'asr' && !require('../../config/runtime').runtime().local && universal) {
-    universal = universal.filter(field => !['device', 'computeType'].includes(field.key)).map(field => field.key === 'provider'
-      ? {...field, default: field.default === 'local' ? 'tencent' : field.default, options: field.options.filter(option => option.value !== 'local'), help: '音频由服务器上传至云端识别服务。'} : field);
+    universal = universal.filter(field => !['device', 'computeType'].includes(field.key)).map(field => {
+      if (field.key === 'language') return {...field, help:'阿里云识别的语言提示，可留空。'};
+      if (field.key === 'hotwords') return {...field, help:'腾讯云热词格式为「词语|权重」，每行一个词语。'};
+      if (field.key !== 'provider') return field;
+      return {...field, default: field.default === 'local' ? 'tencent' : field.default,
+        options: field.options.filter(option => option.value !== 'local'), help:'音频由服务器上传至云端识别服务。'};
+    });
   }
   if (universal) return universal;
   if (key === 'split_document') return [{key: 'parts', label: '拆分份数', type: 'number', default: 5, min: 1, max: 100, step: 1, help: '按字符数量均分，优先沿段落边界切分；短文实际份数不超过字符数。'}];

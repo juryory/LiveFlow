@@ -1,5 +1,15 @@
 # LiveFlow
 
+## NUC9 服务器版（Linux x86-64）
+
+服务器版使用云端语音识别，保留 AI 智能打点、文案生成和网页字幕精校。无需 Whisper、CUDA 或 Premiere。下文涉及本地识别、工程导出和视频拆条的内容仅适用于桌面版。
+
+1. 在已安装 Docker Compose 和 BuildKit 的主机上执行 `docker compose up -d --build`。镜像会下载并校验 DeepFilterNet 0.5.6，在构建时用一秒测试音频验证降噪。数据保存在命名卷 `liveflow-data` 中，更新时请保留该卷。
+2. 在主机执行 `curl -fsS http://127.0.0.1:3000/health` 检查服务。使用 `docker compose exec liveflow cat /var/lib/liveflow/data/initial-admin-password.txt` 读取首次设置密码，登录系统设置后修改密码。
+3. 默认仅监听主机回环地址。推荐通过带认证的 HTTPS 反向代理访问整个应用，按实际代理层数设置 `LIVEFLOW_TRUST_PROXY`。如仅在可信隔离局域网直连，可在根目录 `.env` 设置 `LIVEFLOW_BIND_IP` 为 NUC9 的内网地址，按需设置 `LIVEFLOW_PORT`，再执行 `docker compose up -d`。设置密码只保护设置，工作区和素材由访问者共享，请勿直接暴露公网。
+4. 配置腾讯云 COS、语音识别及文本模型。阿里云识别也需要 COS。新建「直播工作流 · 基础节点版」，默认腾讯云识别，长图默认关闭。若需要降噪，在「转码为音频」和「语音识别」之间插入「音频降噪」，镜像默认使用 DeepFilterNet，单片并发。
+5. 在「语音识别」节点完成后点击「字幕精校」，双击时间轴字幕条改字，点击「完成精修」保存 SRT。下游结果会标记为待更新，按需重新运行。在选片工作台可下载入选打点 TXT，手动勾选后仅下载已选条目，时间码按 50 fps 显示。
+
 [智能打点开发计划与优先级](ROADMAP.md)
 
 LiveFlow 面向直播和口播节目。一份原片只需识别一次，图文与智能选片分支可以并行运行。选片工作台供人工查看原片和复制入出点，精剪交给 Premiere Pro，字幕精校使用 PR 内的 LiveFlow 字幕助手。

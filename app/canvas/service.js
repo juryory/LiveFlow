@@ -87,9 +87,9 @@ class CanvasService {
       return this.store.create(name);
     }
     const template = templates.find(item => item.key === templateKey);
-    if (!template) fail('工作流模板不存在');
+    if (!template || !require('./capabilities').supportsTemplate(templateKey)) fail('工作流模板不存在');
     const templateOptions = normalizeTemplateOptions(options.templateOptions);
-    if(templateKey==='live_universal'&&options.templateOptions?.includeLongImage===undefined)templateOptions.includeLongImage=true;
+    if(templateKey==='live_universal'&&options.templateOptions?.includeLongImage===undefined)templateOptions.includeLongImage=template.defaultLongImage;
     const hasSource = sourceProjectId !== undefined || sourceAssetId !== undefined;
     let source, sourcePath;
     if (hasSource) {
@@ -401,8 +401,9 @@ class CanvasService {
     this.invalidate(project,plan);
     return this.launch(project,plan,null,nodeId);
   }
-  editText(id, assetId, content) {
+  editText(id, assetId, content, revision) {
     const project = this.idle(id);
+    if (revision !== undefined && revision !== project.revision) fail('项目已更新，请导出字幕备份并重新加载',409);
     this.text(id, assetId);
     if (typeof content !== 'string' || Buffer.byteLength(content) > TEXT_LIMIT) fail('文本内容无效或超过 2 MB');
     const asset = project.assets.find(item => item.id === assetId);

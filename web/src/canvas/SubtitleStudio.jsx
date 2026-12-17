@@ -1,3 +1,4 @@
+import {uuid} from './uuid';
 import React, {useMemo, useLayoutEffect, useEffect, useRef, useState} from 'react';
 import {BoxSelect, ArrowLeft, Check, Download, Pause, Play, Repeat1, SkipBack, SkipForward, Undo2, Redo2, Scissors, Trash2, Merge, Save, AudioLines, Magnet, Volume2, ZoomIn, ZoomOut} from 'lucide-react';
 import {request, projectPath, assetContentUrl} from './api';
@@ -105,7 +106,7 @@ export default function SubtitleStudio({snapshot, id, asset, audio, onFinish, on
   const [audioError,setAudioError] = useState('');
   const src = audio && assetContentUrl(snapshot.id,audio.id);
   const key = ['lf-subtitle',snapshot.id,asset.id,asset.updatedAt || asset.createdAt].join(':');
-  const canResume = snapshot.graph.edges.some(edge => edge.source === id && (edge.sourceHandle || 'output') === 'output');
+
   const current = rows[selected];
   function syncMirror(){
     if(!editor.current||!mirror.current)return;
@@ -279,7 +280,7 @@ export default function SubtitleStudio({snapshot, id, asset, audio, onFinish, on
       const index=selected===rows.length-1 ? selected-1 : selected;
       if (index<0) return setMessage('至少需要两条字幕才能绑定');
       const wasLinked=linked(rows,index);
-      commit(toggleLink(rows,index,crypto.randomUUID()));
+      commit(toggleLink(rows,index,uuid()));
       setMessage('第 '+(index+1)+'、'+(index+2)+' 条字幕'+(wasLinked?'已解除绑定':'已绑定，可按住 5 / 6 修剪'));
       focusTrack(true);
     } catch (reason) {setMessage(reason.message);}
@@ -296,7 +297,7 @@ export default function SubtitleStudio({snapshot, id, asset, audio, onFinish, on
     link.download = asset.name.replace(/\.srt$/i,'')+(wordsOnly?'-逐词原文.srt':'-精修.srt');
     link.click();setTimeout(() => URL.revokeObjectURL(link.href),1000);
   }
-  async function finish(resume) {
+  async function finish() {
     if (!rows.length || saving) return;
     const bad = rows.findIndex((_,i) => issue(rows,i));
     if (bad>=0) {choose(bad);setError('第 '+(bad+1)+' 条：'+issue(rows,bad));return;}
@@ -304,9 +305,9 @@ export default function SubtitleStudio({snapshot, id, asset, audio, onFinish, on
     setSaving(true);
     saveDraft();
     try {
-      const next = await onFinish(id,{assetId:asset.id,revision:snapshot.revision,content:exportSrt(rows),resume});
+      await onFinish(id,{assetId:asset.id,revision:snapshot.revision,content:exportSrt(rows)});
       try { localStorage.removeItem(key); } catch {}
-      onClose(next.run?.status === 'running' ? '精修字幕已保存，正在执行下游节点' : '已保存精修版本，原字幕已保留');
+      onClose();
     } catch (reason) {setError(reason.message);setSaving(false);}
   }
   function close() {
@@ -458,8 +459,8 @@ export default function SubtitleStudio({snapshot, id, asset, audio, onFinish, on
       <button disabled={!current || saving} onClick={saveDraft} title="保存到当前浏览器 Ctrl+S"><Save size={15}/>保存草稿</button>
       <button disabled={!current} onClick={()=>download()}><Download size={15}/>导出 SRT</button>
       {allWords.length>0&&<button title="导出整场原始识别词及时间，不包含精修改动" onClick={()=>download(true)}>逐词 SRT</button>}
-      <button className="button" title="生成新的 SRT 版本，保留原始字幕。不会运行下游节点。" disabled={!current || saving} onClick={() => finish(false)}><Check size={15}/>完成精修</button>
-      {canResume && <button className="button primary" disabled={!current || saving} onClick={() => finish(true)} title="保存新版本并执行依赖字幕的节点，可能产生模型调用费用"><Play size={14}/>完成并继续运行</button>}
+      <button className="button" title="生成新的 SRT 版本，保留原始字幕。不会运行下游节点。" disabled={!current || saving} onClick={() => finish()}><Check size={15}/>完成精修</button>
+
     </header>
     <div className="st-main" inert={saving}>
       <section className="st-preview">

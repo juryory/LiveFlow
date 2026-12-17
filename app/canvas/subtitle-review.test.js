@@ -51,7 +51,9 @@ test('legacy review flag cannot interrupt ASR and normal text edits remain avail
   assert.equal(p.runtime.consumer.status,'completed');
   assert.equal(p.runtime.other.status,'completed');
   const asset=p.runtime.recognize.outputs[0].id;
-  service.editText(id,asset,content);
+  assert.throws(()=>service.editText(id,asset,content,p.revision-1),{status:409});
+  assert.equal(service.text(id,asset),initial);
+  service.editText(id,asset,content,p.revision);
   assert.equal(service.text(id,asset),content);
 });
 test('old subtitle wait is cleared without launching a task or losing the SRT',async t=>{

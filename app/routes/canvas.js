@@ -8,6 +8,7 @@ const {CanvasService, TEXT_LIMIT} = require('../canvas/service');
 const {catalog, fail} = require('../canvas/graph');
 const {UploadManager, MAX_FILE_SIZE} = require('../canvas/uploads');
 const {parameterSchema, promptPreview} = require('../canvas/parameters');
+const {supportsScript, supportsTemplate} = require('../canvas/capabilities');
 const {templates} = require('../canvas/templates');
 const {createArchivePlan, streamArchive, collectionFiles, collectionMember} = require('../canvas/archive-service');
 
@@ -35,8 +36,11 @@ function createCanvasRouter(options = {}) {
   };
   router.get('/catalog', (req, res) => res.json({...catalog,
     runtime: {lan:!!req.lanAccess,edition: require('../../config/runtime').runtime().edition,managed:managed.status()},
-    templates,
-    scripts: catalog.scripts.map(script => ({...script, parameters: parameterSchema(script.key), promptPreview: promptPreview(script.key)})),
+    templates: templates.filter(t => supportsTemplate(t.key)),
+    scripts: catalog.scripts.filter(s => supportsScript(s.key)).map(script => ({...script,
+      ...(!require('../../config/runtime').runtime().local && script.key === 'asr'
+        ? {description:'通过腾讯云或阿里云生成字幕、文字稿和结构化转写。'} : {}),
+      parameters: parameterSchema(script.key), promptPreview: promptPreview(script.key)})),
     upload: {maxFileSize: uploads.maxFileSize, chunkSize: uploads.chunkSize},
     settingsUrl: options.settingsUrl || null}));
   router.get('/projects', wrap(async (req, res) => {
@@ -178,7 +182,7 @@ function createCanvasRouter(options = {}) {
     if (fs.statSync(file).size > TEXT_LIMIT) fail('文件超过 2 MB，请下载后查看');
     res.json({content: fs.readFileSync(file, 'utf8')});
   }));
-  router.put('/projects/:id/assets/:assetId/text', wrap(async (req, res) => res.json(await serialize(service.editText(req.params.id, req.params.assetId, req.body?.content)))));
+  router.put('/projects/:id/assets/:assetId/text', wrap(async (req, res) => res.json(await serialize(service.editText(req.params.id, req.params.assetId, req.body?.content, req.body?.revision)))));
   router.post('/projects/:id/assets/:assetId/pick-xml',wrap(async(req,res)=>{
     if(!require('../../config/runtime').runtime().local||managed.policy())fail('仅本地版支持引用原片导出',403);
     const {id,assetId}=req.params,asset=service.asset(id,assetId);

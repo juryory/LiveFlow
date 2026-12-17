@@ -3,11 +3,11 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3000:3000"
+      - "${LIVEFLOW_BIND_IP:-127.0.0.1}:${LIVEFLOW_PORT:-3000}:3000"
     volumes:
       - liveflow-data:/var/lib/liveflow
     environment:
       LIVEFLOW_EDITION: cloud
-      LIVEFLOW_TRUST_PROXY: '1'
+      LIVEFLOW_TRUST_PROXY: "${LIVEFLOW_TRUST_PROXY:-}"
 volumes:
   liveflow-data:

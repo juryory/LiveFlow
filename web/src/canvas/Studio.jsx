@@ -1,4 +1,4 @@
-import {tc50,byScore} from './pick-utils.mjs';
+import {tc50,byScore,markerList} from './pick-utils.mjs';
 import React,{useState,useEffect,useMemo,useRef} from 'react';
 import {ArrowLeft,AudioLines,Search,Play,Pause,Check,Copy,RotateCcw,CheckSquare,Square,ChevronLeft,ChevronRight} from 'lucide-react';
 import {request,projectPath,assetContentUrl} from './api';
@@ -64,6 +64,15 @@ function Editor({id,review,doc,project,audio,src,onClose}){
  const player=useRef(),list=useRef(),drag=useRef(),preview=useRef(false);
  const row=all.find(x=>x.k===key),edit=draft[key]||{},a=edit.a??row.start,b=edit.b??row.end;
  const chosen=all.filter(x=>draft[x.k]?.yes),sets=[groups[0],[...groups[1]].sort(byScore),groups[2],chosen];
+ function downloadMarkers(){
+  const rows=chosen.length?chosen:groups[0];
+  const file=new Blob([markerList(rows,draft)],{type:'text/plain;charset=utf-8'});
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(file);
+  link.download=project.name+'-智能打点.txt';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+ }
  const visible=sets[tab].filter(x=>[name(x),x.kind,x.reason,x.rejected,x.summary].join(' ').includes(q.trim()));
  const lo=Math.max(0,row.start-(edit.pre??20)),hi=Math.min(doc.duration,row.end+(edit.post??20));
  const earlier=()=>update(key,{pre:(edit.pre??20)+30});
@@ -140,6 +149,9 @@ function Editor({id,review,doc,project,audio,src,onClose}){
  const tcButton=(side,t,label)=><button className="pick-copy" title={'复制'+label+'时间码 · 50 fps'} aria-label={'复制'+label+'时间码'} onClick={()=>copyTC(side,t)}>{stamp(t)}{copied===side?<Check/>:<Copy/>}</button>;
  return <div className="pick">
   <header className="lfx-bar"><a href={'?project='+id} onClick={e=>{if(onClose){e.preventDefault();onClose()}}} title="返回工作流"><ArrowLeft/></a><span className="lfx-logo"><AudioLines/></span><b>LiveFlow</b><i/><strong>选片工作台</strong><span className="lfx-project">{project.name}</span><span className="lfx-space"/><small>{saved?'草稿已存至本机':'草稿未保存'}</small>
+  <button className="pick-count" disabled={!chosen.length&&!groups[0].length} onClick={downloadMarkers}>
+    {chosen.length?'下载已选打点':'下载入选打点'}
+  </button>
   <button className="pick-count" onClick={()=>{filter(3);search('')}}>已选片 {chosen.length}</button>
   <span className="pick-fps" role="status">{copied?(copied==='a'?'入点':'出点')+'已复制':'50 fps'}</span></header>
   <aside className="lfx-left">

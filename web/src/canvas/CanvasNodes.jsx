@@ -91,6 +91,8 @@ export function ScriptNode({ id, data, selected }) {
       </section>}
       <div className={iterate ? 'iteration-progress' : undefined}><ProcessingProgress compact={!iterate} status={status} progress={runtime.progress} fallbackStage={script?.billable ? '等待模型或云服务返回' : '执行中'} /></div>
       {iterate && !runtime.progress?.items?.length && <details className="iteration-plan nodrag nowheel"><summary>{data.batchCount ? `${data.batchCount} 段材料 · 查看处理列表` : '分段处理列表'}<span>{status === 'pending' ? '待运行' : '等待分段'}</span></summary>{data.batchCount ? <ol>{Array.from({length: Math.min(data.batchCount, 200)}, (_, index) => <li key={index}><span>第 {index + 1} 段</span><small>等待处理</small></li>)}</ol> : <p>连接的集合生成后，按原始顺序显示每段进度与成果。</p>}</details>}
+      {script?.key==='asr' && data.onRefine && runtime.status==='completed' &&
+        <button className="button nodrag" disabled={data.busy} onClick={event=>{event.stopPropagation();data.onRefine();}}>字幕精校</button>}
       {script?.key==='cut_board'&&runtime.status==='completed'&&<button className="button primary nodrag" onClick={event=>{event.stopPropagation();data.onOpenBoard();}}>打开选片台</button>}
       {runtime.error && <div className="node-error" title={runtime.error}>{runtime.error}</div>}
       {!!runtime.outputs?.length && <div className="output-summary"><Check size={12} /><span title={runtime.outputs[0].name || '处理成果'}>{runtime.outputs[0].name || '处理成果'}</span><small>{runtime.outputs[0].collection && runtime.outputs[0].itemCount ? `${runtime.outputs[0].itemCount} 份文件` : `${runtime.outputs.length} 项`}</small></div>}

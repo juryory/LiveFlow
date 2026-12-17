@@ -52,6 +52,7 @@ function normalizeGraph(raw, assets) {
     } else {
       if (!definitions.has(node.data?.scriptKey)) fail('脚本节点不在注册列表中');
       data.scriptKey = node.data.scriptKey;
+      if (!require('./capabilities').supportsScript(data.scriptKey)) fail('服务器版不支持桌面拆条节点，请使用基础节点版的智能打点流程');
       data.parameters = normalizeParameters(data.scriptKey, node.data.parameters ?? {});
       if (node.data.outputCos !== undefined) {
         const choices = node.data.outputCos;

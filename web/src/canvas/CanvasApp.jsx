@@ -39,6 +39,7 @@ const legacyCategories = {
 };
 const scriptCategory = (script) => script.category || legacyCategories[script.key] || 'text';
 const matchesQuery = (value, query) => value.toLowerCase().includes(query.trim().toLowerCase());
+const SubtitleStudio=React.lazy(()=>import('./SubtitleStudio'));
 const SelectionStudio=React.lazy(()=>import('./Studio'));
 const liveTemplateNames = {live_cut:'直播智能拆条', live_universal: '直播工作流 · 基础节点版', live: '直播工作流 · 节点版', live_llm: '直播工作流 · LLM编排版'};
 
@@ -275,10 +276,19 @@ export default function CanvasApp() {
         select(node.id);
         setPromptEditRequest({nodeId: node.id, token: Date.now()});
       },
+      onRefine: catalog.runtime?.edition==='cloud' && !catalog.runtime.lan ? async ()=>{
+        try {
+          const snapshot=await state.save();
+          const asset=snapshot.runtime[node.id]?.outputs?.find(o=>o.format==='srt');
+          if (!asset) return;
+          const audio=snapshot.assets.find(a=>a.type==='audio' && asset.inputAssetIds?.includes(a.id));
+          setModal({subtitle:{snapshot,asset,audio,id:node.id}});
+        } catch { /* save displays the project error */ }
+      } : null,
       onOpenBoard:()=>setModal({board:node.id}),
       runtime: project?.runtime?.[node.id], projectId: project?.id,
     },
-  })), [graph, project, catalog.scripts, selection.nodes, nodeMeasurements, busy, selectedId, allowInspectorChange, select]);
+  })), [graph, project, catalog.scripts, catalog.runtime, state.save, selection.nodes, nodeMeasurements, busy, selectedId, allowInspectorChange, select]);
   const flowEdges = useMemo(() => graph.edges.map((edge) => ({
     ...edge, selected: selection.edges.includes(edge.id),
     sourceHandle: edge.sourceHandle || 'output', targetHandle: edge.targetHandle || 'input',
@@ -713,6 +723,10 @@ export default function CanvasApp() {
       state.editGraph((value) => ({ ...value, nodes: value.nodes.map((node) => node.id === selected.id ? { ...node, data: { ...node.data, parameters } } : node) }));
       setToast('参数已保存，节点及下游将重新计算');
     }} />}
+    {modal?.subtitle && <React.Suspense fallback={<div className="toast">正在打开字幕精校…</div>}>
+      <SubtitleStudio {...modal.subtitle} onFinish={(_,data)=>state.updateText(data.assetId,data.content,data.revision)}
+        onClose={()=>setModal(null)}/>
+    </React.Suspense>}
     {modal?.board&&<React.Suspense fallback={<div className="toast">正在打开选片台…</div>}><SelectionStudio projectId={project.id} nodeId={modal.board} onClose={()=>setModal(null)}/></React.Suspense>}
     {modal==='cutResults'&&cutExport&&<CutResults project={project} outputs={project.runtime[cutExport.id].outputs} onClose={()=>setModal(null)}/>}
     {modal==='cuts'&&cutReview&&<CutReview project={project} node={cutReview} busy={busy} onClose={()=>setModal(null)} onFinish={async data=>{
@@ -760,7 +774,7 @@ export default function CanvasApp() {
       {liveTemplateSelected && <>
         {projectTemplate==='live_cut'?<div className="project-template-summary"><strong>口播识别 → 智能选题 → 审核 → 精剪 → MP4 与 PR</strong><p>围炉财经横置机位 · 1920×1080 / 50 fps / 48 kHz 双声道。默认将逐句文本发送给所选 AI 模型，也可在「智能选题」中选择本地试剪。</p></div>:<div className="project-template-summary"><strong>{projectTemplate === 'live_universal' ? '直播原片 → 语音识别 → 图文与智能选片并行' : projectTemplate === 'live_llm' ? '录播素材 → 字幕分段 → 批量 LLM → 按序合并 → 图文产出' : '录播素材 → 音频字幕 → 内容提炼 → 图文产出'}</strong><p>预接 {(selectedLiveTemplate?.scriptCount ?? (projectTemplate === 'live_universal' ? 17 : projectTemplate === 'live_llm' ? 20 : 18)) + (templateLongImage ? selectedLiveTemplate?.optionalLongImageNodeCount ?? 2 : 0)} 个处理节点。{projectTemplate === 'live_universal' ? '默认腾讯云识别并区分说话人。一支生成总结和两篇文章，另一支提取观点、海选、评审并复核首尾。选片台提供 50 fps 时间码，无需人工确认即可完成工作流。' : projectTemplate === 'live_llm' ? '通过通用 LLM、批量 LLM 和按序合并生成总结、文章、时间轴与短视频打点，提示词、附件和模型可逐节点调整。' : '包含两种公众号文章、生图文章、配图、时间轴和短视频打点。模型与提示词沿用系统设置。'}</p></div>}
         <label>直播素材<select value={templateSourceId} disabled={busy} onChange={event => setTemplateSourceId(event.target.value)}><option value="">稍后导入素材</option>{liveSources.map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {formatSize(asset.size)}</option>)}</select><small>{templateSourceId ? '复用当前项目的已上传文件，无需再次上传；新项目独立保存成果。' : projectTemplate==='live_cut'?'导入直播视频后自动连接口播识别。':'创建后导入录播视频或音频，连接到转码节点即可。'}</small></label>
-        {projectTemplate!=='live_cut'&&<label className="project-template-option"><input type="checkbox" checked={templateLongImage} disabled={busy} onChange={event => setTemplateLongImage(event.target.checked)} /><span>包含 HTML 长图<span>{projectTemplate==='live_universal'?'提示词＋文章 2 → HTML 长图排版 → PNG 长图（默认开启）':'文章 2 → 长图网页 → PNG 长图（默认关闭）'}</span></span></label>}
+        {projectTemplate!=='live_cut'&&<label className="project-template-option"><input type="checkbox" checked={templateLongImage} disabled={busy} onChange={event => setTemplateLongImage(event.target.checked)} /><span>包含 HTML 长图<span>{projectTemplate==='live_universal'?'提示词＋文章 2 → HTML 长图排版 → PNG 长图':'文章 2 → 长图网页 → PNG 长图（默认关闭）'}</span></span></label>}
       </>}
       {projectCreateError && <p className="inline-error" role="alert">{projectCreateError}</p>}
       <button className="button primary" disabled={busy || !projectName.trim()} type="submit">{busy ? <LoaderCircle size={14} className="status-spinner" /> : <Plus size={14} />}{busy ? '创建中…' : '创建项目'}</button>

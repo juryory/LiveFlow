@@ -269,6 +269,7 @@ function createSettingsRouter({installer,runtimeDir,protectedDesktop=false,lan,s
     if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address)) return res.status(403).json({error: '首次配置仅允许在本机进行'});
     next();
   });
+  if (!runtime().local) router.use(['/tools','/lan'], (req,res) => res.status(404).json({error:'服务器版不提供桌面工具管理'}));
   if(lan) router.use('/lan',lan.router);
   router.post('/model-check',async (req,res,next)=>{
     if(managed.policy())return res.status(403).json({error:'受管配置不允许测试自定义模型源'});

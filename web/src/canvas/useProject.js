@@ -352,12 +352,13 @@ export function useProject(fileOwnerId) {
     return next;
   });
 
-  const updateText = (assetId, content) => perform(async () => {
+  const updateText = (assetId, content, revision) => perform(async () => {
     await save();
     const next = unwrapProject(await request(`${projectPath(projectRef.current.id)}/assets/${encodeURIComponent(assetId)}/text`, {
-      method: 'PUT', body: JSON.stringify({ content }),
+      method: 'PUT', body: JSON.stringify({ content, revision }),
     }));
     adopt(next);
+    return next;
   });
 
   const runWithOptions = (options) => perform(async () => {
