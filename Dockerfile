@@ -5,6 +5,7 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 COPY shared/ /build/shared/
+COPY assets/ /build/assets/
 RUN npm run build
 
 FROM node:24-bookworm-slim
