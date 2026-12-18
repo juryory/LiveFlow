@@ -56,6 +56,15 @@ test('automatic COS selection is per output, preserves local bytes and creates u
   assert.equal(first.run.status, 'completed', first.run.error);
   assert.equal(f.calls.length, 1);
   const output = first.runtime.writer.outputs.find(asset => asset.outputPort === 'output');
+  const {serializeArtifactProject} = await import('../../shared/artifact-names.mjs');
+  const {buildFileFolders} = await import('../../shared/file-organization.mjs');
+  const {catalog} = require('./graph');
+  const view = serializeArtifactProject(first,catalog);
+  const file = view.assets.find(a=>a.id===output.id);
+  const index = buildFileFolders(view,catalog);
+  const folder = index.folders.find(f=>f.assets.some(a=>a.id===file.id));
+  const expected = [folder.name, index.assetDirectory(file)==='process' && '过程文件',file.name].filter(Boolean).join('/');
+  assert.equal(f.calls[0], f.storage.root+'/'+first.name+'__'+first.id.slice(0,8)+'/'+expected);
   assert.equal(output.cos.status, 'completed');
   assert.equal(output.cos.progress, 100);
   assert.equal(first.runtime.writer.outputs.find(asset => asset.outputPort === 'context').cos, undefined);
@@ -185,6 +194,10 @@ test('cloud HTTP delete removes only selected objects, leaves local bytes and up
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}/api/canvas/cos`;
   const listed = await (await fetch(base)).json(); assert.equal(listed.files.length, 1);
+  assert.equal(listed.canShare,true);
+  const share = base+'/link?share=1&key='+encodeURIComponent(f.calls[0]);
+  assert.equal((await (await fetch(share)).json()).url,await f.storage.link(f.calls[0]));
+  assert.equal((await fetch(share+'&bucket=wrong&region=wrong')).status,400);
   const remove = keys => fetch(`${base}/files`, {method: 'DELETE', headers: {'content-type': 'application/json'}, body: JSON.stringify({keys})});
   assert.equal((await remove([f.calls[0], 'test/成果-evil/a'])).status, 400);
   assert.equal(f.objects.size, 1);
@@ -193,5 +206,18 @@ test('cloud HTTP delete removes only selected objects, leaves local bytes and up
   assert.equal(asset.cos.status, 'deleted');
   assert.ok(fs.existsSync(f.service.resolvePath(first.id, asset.relativePath)));
   settingsStore.set('SETTINGS_ACCESS_PASSWORD', 'protected');
+  assert.equal((await fetch(share)).status,401);
   assert.equal((await fetch(base)).status, 401);
+});
+
+test('COS links sign only the requested object for fifteen minutes',async () => {
+  const client = {getObjectUrl(params,done) {
+    assert.equal(params.Key,'root/直播_字幕_v1.srt');
+    assert.equal(params.Sign,true);
+    assert.equal(params.Expires,900);
+    done(null,{Url:'https://example.invalid/signed'});
+  }};
+  const storage=createCosStorage({client,prefix:'root',configuration:{bucket:'b',region:'r'}});
+  assert.equal(await storage.link('root/直播_字幕_v1.srt'),'https://example.invalid/signed');
+  assert.throws(()=>storage.link('root/../private'),/路径/);
 });

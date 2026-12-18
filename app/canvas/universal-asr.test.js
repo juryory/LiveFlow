@@ -65,6 +65,7 @@ test('ASR preflight checks cloud credentials and local configured model folders 
 
 test('Tencent ASR forwards diarization parameters, retains speaker zero and emits valid SRT, TXT and structured transcript', async t => {
   const f = fixture(t), uploads = mockUpload(t), asr = require('../../script/03_asr'), calls = [];
+  f.input.name = '直播_转码为音频_v2.wav';
   t.mock.method(asr, 'submitAsrTask', async (...args) => {calls.push(args);return 123;});
   t.mock.method(asr, 'waitForAsrCompletion', async id => {
     assert.equal(id, 123);return {ResultDetail: [{StartMs: 100, EndMs: 1500, FinalSentence: '第一句', SpeakerId: 0}, {StartMs: 1500, EndMs: 2500, FinalSentence: '第二句', SpeakerId: 1}]};
@@ -72,6 +73,7 @@ test('Tencent ASR forwards diarization parameters, retains speaker zero and emit
   const result = await settingsStore.scopedRun(cloudSettings, () => executeAsr({input: f.input, workDir: f.work('tencent'), parameters: {diarization: 'yes', speakerCount: 2, engineModelType: '16k_zh_en', hotwords: '腾讯云|5'}}));
   assert.equal(uploads.length, 1);assert.equal(calls[0][2].SpeakerDiarization, 1);assert.equal(calls[0][2].SpeakerNumber, 2);assert.equal(calls[0][2].HotwordList, '腾讯云|5');
   assert.deepEqual(result.outputs.map(output => output.outputPort), ['output', 'text', 'transcript']);
+  assert.equal(uploads[0][4],f.input.name);
   assert.deepEqual(parseSrt(fs.readFileSync(result.outputs[0].path, 'utf8')).map(cue => cue.text), ['第一句', '第二句']);
   assert.match(fs.readFileSync(result.outputs[1].path, 'utf8'), /\[说话人 0\] 第一句/);
   const transcript = JSON.parse(fs.readFileSync(result.outputs[2].path));

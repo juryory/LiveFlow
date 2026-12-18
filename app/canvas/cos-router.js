@@ -23,7 +23,7 @@ function createCosRouter(service) {
     const storage = service.cosFactory();
     const files=await storage.list();
     if (managed.policy()) return res.json({root:'工作区',bucket:'云端文件',files:files.map(file=>({...file,key:'files/'+file.name}))});
-    res.json({root: storage.root, bucket: storage.bucket, files});
+    res.json({root: storage.root, bucket: storage.bucket, files, canShare: true});
   }));
   const realKey = (storage,key) => {
     if (!managed.policy()) return key;
@@ -45,6 +45,15 @@ function createCosRouter(service) {
     require('stream').Readable.fromWeb(response.body).on('error',()=>res.destroy()).pipe(res);
   }));
   router.get('/link', wrap(async (req, res) => {
+    if (req.query.share === '1') {
+      if (managed.policy()) fail('受管工作区不支持生成公网链接', 403);
+      const storage = service.cosFactory();
+      if (req.query.bucket && (req.query.bucket !== storage.bucket || req.query.region !== storage.region))
+        fail('当前 COS 配置与上传时不同，请切换回原存储桶');
+      const url = await storage.link(req.query.key);
+      if (!url.startsWith('https://')) fail('无法生成 HTTPS 公网链接');
+      return res.json({url});
+    }
     if (managed.policy()) return res.json({url:'/api/canvas/cos/content?'+new URLSearchParams({key:req.query.key,download:req.query.download==='1'?'1':'0'})});
     res.json({url: await service.cosFactory().link(req.query.key, req.query.download === '1')});
   }));

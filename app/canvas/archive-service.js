@@ -67,7 +67,7 @@ function collectionMember(service, projectId, asset, name) {
   return result;
 }
 
-async function createArchivePlan(service, projectId, {folderId, versionGroupId, assetId, directory} = {}) {
+async function createArchivePlan(service, projectId, {folderId, versionGroupId, assetId, directory, includeFolders = false} = {}) {
   // Snapshot only registered artifacts. In-progress working files and settings
   // never enter the plan, even when an existing workflow is still running.
   const raw = JSON.parse(JSON.stringify(service.get(projectId)));
@@ -126,7 +126,13 @@ async function createArchivePlan(service, projectId, {folderId, versionGroupId, 
     walk(file.path, collectionRoot);
   };
   const top = addDirectory('', project.name || 'LiveFlow');
-  if (selectedAsset) addAsset(selectedAsset, top);
+  let assetParent;
+  if (selectedAsset) {
+    const folder = includeFolders && folders.find(f => f.assets.some(a => a.id === assetId));
+    assetParent = [folder && safeComponent(folder.name),
+      includeFolders && index.assetDirectory(selectedAsset) === 'process' && '过程文件'].filter(Boolean).join('/');
+    addAsset(selectedAsset, top);
+  }
   else for (const folder of folders) {
     const folderPath = addDirectory(top, folder.name), groupPaths = new Map();
     let processPath = !selectedGroup ? addDirectory(folderPath, '过程文件') : null;
@@ -149,6 +155,7 @@ async function createArchivePlan(service, projectId, {folderId, versionGroupId, 
   }
   const label = selectedAsset?.name || (selectedGroup ? `${folders[0].name}_${selectedGroup.name}_版本` : folderId ? folders[0].name : project.name);
   return {name: `${safeComponent(label || 'LiveFlow')}.zip`, entries, projectId,
+    ...(includeFolders ? {assetParent} : {}),
     fileCount: entries.filter(entry => !entry.directory).length,
     totalBytes: entries.reduce((sum, entry) => sum + (entry.stats?.size || entry.content?.length || 0), 0)};
 }

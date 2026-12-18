@@ -20,6 +20,21 @@ function createCosStorage({client, configuration, prefix} = {}) {
   };
   return {
     root, bucket: config.bucket, region: config.region,
+    async exists(target, collection) {
+      try {
+        if (collection) {
+          const page = await call('getBucket', {Prefix: key(target) + '/', MaxKeys: 1});
+          return Boolean(page.Contents?.length);
+        }
+        await call('headObject', {Key: key(target)});
+        return true;
+      }
+      catch (error) {
+        if (error.statusCode === 404) return false;
+        if (error.statusCode === 403) return true; // Write-only account: use a separate copy.
+        throw error;
+      }
+    },
     upload: (file, target, onProgress) => call('uploadFile', {Key: key(target), FilePath: file, onProgress}),
     async list(prefix = `${root}/`) {
       if (prefix !== `${root}/`) key(prefix.replace(/\/$/, ''));
@@ -67,20 +82,26 @@ async function uploadAssets(service, project, assetIds, taskId, storage) {
     save();
     try {
       if (storageError) throw storageError;
-      const plan = await createArchivePlan(service, project.id, {assetId: id});
+      const plan = await createArchivePlan(service, project.id, {assetId: id, includeFolders: true});
       const entries = plan.entries.filter(entry => !entry.directory);
       if (!entries.length || entries.some(entry => !entry.path)) fail('文件集合为空或不能上传');
+      const names = entries.map(entry => entry.name.slice(entry.name.indexOf('/') + 1));
       if (previous?.destination && previous.relativePath === asset.relativePath) {
         if (previous.bucket !== storage.bucket || previous.region !== storage.region || previous.root !== storage.root) fail('COS 配置已变更，请恢复原存储桶和目录后重试此文件');
       } else {
-        const node = project.graph.nodes.find(node => node.id === asset.producerNodeId);
-        const {outputDirectory} = await import('../../shared/file-organization.mjs');
+        const root = `${storage.root}/${safeComponent(project.name).slice(0, 60)}__${project.id.slice(0, 8)}`;
+        const parent = [root, plan.assetParent].filter(Boolean).join('/');
+        const reserved = new Set(project.assets.flatMap(a => a.cos?.entries?.map(e => e.key) || []));
+        const conflict = names.some(name => reserved.has(parent + '/' + name));
+        let destination = parent;
+        if (conflict || await storage.exists?.(parent + '/' + names[0].split('/')[0], asset.collection)) {
+          destination += '/副本-' + randomUUID().slice(0, 8);
+        }
         asset.cos = {status: 'uploading', progress: 0, bucket: storage.bucket, region: storage.region, root: storage.root,
-          relativePath: asset.relativePath, destination: [storage.root, `${safeComponent(project.name).slice(0, 60)}__${project.id.slice(0, 8)}`, safeComponent(asset.sourceName || project.name),
-            ...(outputDirectory(node, asset.outputPort || 'output', asset) === 'process' ? ['过程文件'] : []), `${id}-${randomUUID().slice(0, 8)}`].join('/'), completedKeys: []};
+          relativePath: asset.relativePath, destination, completedKeys: []};
       }
-      if (!asset.cos.entries) asset.cos.entries = entries.map(entry => ({relativePath: path.relative(service.projectDir(project.id), entry.path),
-        key: `${asset.cos.destination}/${entry.name.slice(entry.name.indexOf('/') + 1)}`}));
+      if (!asset.cos.entries) asset.cos.entries = entries.map((entry,i) => ({relativePath: path.relative(service.projectDir(project.id), entry.path),
+        key: `${asset.cos.destination}/${names[i]}`}));
       const total = entries.reduce((sum, entry) => sum + entry.stats.size, 0);
       let loaded = 0, lastSave = 0;
       save();

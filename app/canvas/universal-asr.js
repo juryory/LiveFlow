@@ -307,7 +307,7 @@ async function executeAsr({input, workDir, taskId, parameters = {}}) {
   else {
     const {normalizeCosPrefix, DEFAULT_COS_PREFIX} = require('../../utils/cosPath');
     const root = normalizeCosPrefix(require('../../config/settingsStore').settingsStore.get('COS_OUTPUT_PREFIX', DEFAULT_COS_PREFIX));
-    const url = await require('../../script/02_upload_cos').uploadAudio(input.path, `canvas-asr-${require('crypto').randomUUID()}`, taskId, `${root}/_asr`);
+    const url = await require('../../script/02_upload_cos').uploadAudio(input.path, `canvas-asr-${require('crypto').randomUUID()}`, taskId, `${root}/_asr`, input.name);
     throwIfCancelled(taskId);
     segments = normalized.provider === 'aliyun' ? await recognizeAliyun(url, normalized, taskId, timing) : await recognizeTencent(url, normalized, taskId, timing);
   }

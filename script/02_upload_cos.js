@@ -98,8 +98,8 @@ const uploadToCos = (filePath, cosPath, taskId = null, onProgress = null) => {
   });
 };
 
-const uploadAudio = (audioPath, timestamp, taskId = null, rootPrefix = COS_ROOT_PREFIX) => {
-  const fileName = path.basename(audioPath);
+const uploadAudio = (audioPath, timestamp, taskId = null, rootPrefix = COS_ROOT_PREFIX, displayName) => {
+  const fileName = displayName ? require('../app/canvas/archive-service').safeComponent(displayName) : path.basename(audioPath);
   const cosPath = path.posix.join(require('../utils/cosPath').normalizeCosPrefix(rootPrefix), timestamp, fileName);
   return uploadToCos(audioPath, cosPath, taskId);
 };

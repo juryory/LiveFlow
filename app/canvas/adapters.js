@@ -159,7 +159,7 @@ async function executeConfiguredScript({ key, input, inputs, attachments, workDi
       const prefix = `canvas-${randomUUID()}`;
       const {normalizeCosPrefix, DEFAULT_COS_PREFIX} = require('../../utils/cosPath');
       const root = normalizeCosPrefix(settingsStore.get('COS_OUTPUT_PREFIX', DEFAULT_COS_PREFIX));
-      const url = await require('../../script/02_upload_cos').uploadAudio(input.path, prefix, taskId, `${root}/_asr`);
+      const url = await require('../../script/02_upload_cos').uploadAudio(input.path, prefix, taskId, `${root}/_asr`, input.name);
       await require('../../script/03_asr').performAsr(url, outputPath, taskId);
       break;
     }
