@@ -2,7 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Cloud, Download, Folder, RefreshCw, Trash2, X} from 'lucide-react';
 import {request} from './api';
 import {formatSize} from './graph';
-import CosShare from './CosShare';
+import CosShare, {formatDuration} from './CosShare';
 import './cos.css';
 
 export default function CosBrowser({onClose, onSettings, onChanged, busy}) {
@@ -57,7 +57,7 @@ export default function CosBrowser({onClose, onSettings, onChanged, busy}) {
   const toggle = keys => setSelection(current => keys.every(key => current.includes(key)) ? current.filter(key => !keys.includes(key)) : [...new Set([...current, ...keys])]);
   return <div className="settings-overlay"><section className="cos-browser" role="dialog" aria-modal="true" aria-label="COS 云端文件">
     <header><Cloud size={22}/><div><h2>COS 云端文件</h2><p>{data.bucket ? `${data.bucket} / ${data.root}` : '读取系统设置中的 COS 目录'}</p></div><button aria-label="关闭云端文件" disabled={working} onClick={onClose}><X size={20}/></button></header>
-    <div className="cos-toolbar"><button className="button" disabled={working} onClick={load}><RefreshCw size={14}/>刷新</button><button className="button" disabled={working} onClick={onSettings}>COS 设置</button><button className="button" disabled={working || busy || !selection.length} onClick={remove}><Trash2 size={14}/>删除所选{selection.length ? `（${selection.length}）` : ''}</button><span>{data.canShare ? '公网链接有效期 15 分钟，持有者可直接访问文件。' : '删除云端文件会保留本地副本'}</span></div>
+    <div className="cos-toolbar"><button className="button" disabled={working} onClick={load}><RefreshCw size={14}/>刷新</button><button className="button" disabled={working} onClick={onSettings}>COS 设置</button><button className="button" disabled={working || busy || !selection.length} onClick={remove}><Trash2 size={14}/>删除所选{selection.length ? `（${selection.length}）` : ''}</button><span>{data.canShare ? `公网链接有效期 ${formatDuration(data.shareExpires)}，持有者可直接访问文件。` : '删除云端文件会保留本地副本'}</span></div>
     {error && <p className="inline-error" role="alert">{error}</p>}
     <nav className="cos-breadcrumbs"><button onClick={() => {setDirectory('');setSelection([]);}}>根目录</button>{directory.split('/').filter(Boolean).map((part, index, parts) => <button key={index} onClick={() => {setDirectory(parts.slice(0, index + 1).join('/') + '/');setSelection([]);}}> / {part}</button>)}</nav>
     <div className="cos-files">{working && <p role="status">正在处理…</p>}

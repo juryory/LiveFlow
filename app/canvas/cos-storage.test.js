@@ -210,14 +210,20 @@ test('cloud HTTP delete removes only selected objects, leaves local bytes and up
   assert.equal((await fetch(base)).status, 401);
 });
 
-test('COS links sign only the requested object for fifteen minutes',async () => {
+test('COS links sign only the requested object with configurable expiry',async () => {
+  let expected=7*24*60*60;
   const client = {getObjectUrl(params,done) {
     assert.equal(params.Key,'root/直播_字幕_v1.srt');
     assert.equal(params.Sign,true);
-    assert.equal(params.Expires,900);
+    assert.equal(params.Expires,expected);
     done(null,{Url:'https://example.invalid/signed'});
   }};
   const storage=createCosStorage({client,prefix:'root',configuration:{bucket:'b',region:'r'}});
   assert.equal(await storage.link('root/直播_字幕_v1.srt'),'https://example.invalid/signed');
+  settingsStore.set('COS_SHARE_EXPIRES_SEC','3600'); expected=3600;
+  assert.equal(await storage.link('root/直播_字幕_v1.srt'),'https://example.invalid/signed');
+  settingsStore.set('COS_SHARE_EXPIRES_SEC','99999999'); expected=30*24*60*60;
+  assert.equal(await storage.link('root/直播_字幕_v1.srt'),'https://example.invalid/signed');
+  settingsStore.set('COS_SHARE_EXPIRES_SEC','');
   assert.throws(()=>storage.link('root/../private'),/路径/);
 });
