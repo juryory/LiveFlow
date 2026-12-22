@@ -443,13 +443,16 @@ export default function CanvasApp() {
     if (files.busy) return;
     setDeleteTarget(asset);
   };
-  const requestFolderDelete = (folder) => {
+  const requestFolderDelete = (folder, owner) => {
     if (files.busy) return;
     setDeleteTarget({id: folder.id, name: folder.name, folder: true,
-      assetIds: folder.assets.map(asset => asset.id), sharedCount: folder.sharedCount});
+      ownerId: owner?.id, ownerName: owner?.name, revision: owner?.revision,
+      assetIds: folder.assetIds || folder.assets.map(asset => asset.id), sharedCount: folder.sharedCount});
   };
+  const wrongOwner = deleteTarget?.ownerId && fileProject?.id !== deleteTarget.ownerId;
+  const staleFolder = deleteTarget?.ownerId && !wrongOwner && deleteTarget.revision !== fileProject?.revision;
   const confirmAssetDelete = async () => {
-    if (!deleteTarget || files.busy) return;
+    if (!deleteTarget || files.busy || wrongOwner || staleFolder) return;
     const id = deleteTarget.id;
     try {
       const next = deleteTarget.folder ? await files.deleteFolder(id) : await files.deleteAsset(id);
@@ -782,12 +785,13 @@ export default function CanvasApp() {
     {modal === 'link' && <Modal title={contextLinkRef.current ? '新建网页链接节点。' : '把网页加入素材库。'} onClose={() => { contextLinkRef.current = null; setModal(null); }}><form onSubmit={async (event) => { event.preventDefault(); const position = contextLinkRef.current; try { const asset = await state.importLink(linkUrl, linkName.trim() || undefined); if (position) addAsset(asset, position); setToast(position ? '网页链接节点已添加' : '网页链接已保存'); } catch { /* Parent displays the request error. */ } finally { contextLinkRef.current = null; setModal(null); } }}><label>网页地址<input autoFocus type="url" required value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} placeholder="https://…" /></label><label>名称（可选）<input maxLength={150} value={linkName} onChange={(event) => setLinkName(event.target.value)} placeholder="给参考网页起个名字" /></label><p>保存链接用于参考；需要处理网页内容时，请导入 HTML 文件。</p><button className="button primary" disabled={busy} type="submit"><Link size={14} />添加网页</button></form></Modal>}
     {deleteTarget && <Modal title={deleteTarget.folder ? '删除文件夹' : '删除素材'} onClose={() => { if (!files.busy) setDeleteTarget(null); }}>
       <div className="delete-asset-confirm">
-        <p>永久删除「{fileProject?.name}」中的{deleteTarget.folder ? '文件夹' : '素材'} <strong>“{deleteTarget.name}”</strong>？</p>
+        <p>永久删除「{deleteTarget.ownerName || fileProject?.name}」中的{deleteTarget.folder ? '文件夹' : '素材'} <strong>“{deleteTarget.name}”</strong>？</p>
         <p>{deleteTarget.folder ? `文件夹内全部 ${deleteTarget.assetIds.length} 份文件（含原始素材、当前成果、历史产物和过程文件）将被永久删除。` : '素材记录和对应文件将被删除，'}此操作无法撤销。</p>
         {deleteTarget.sharedCount > 0 && <p role="alert">其中 {deleteTarget.sharedCount} 份文件也显示在其他素材文件夹中，删除后会从这些文件夹一并移除。</p>}
-        <div className="delete-impact"><span>画布引用：<strong>{deleteReferences.length} 个素材节点</strong></span><p>{deleteReferences.length ? '引用这些文件的素材节点及连线将从画布移除。' : '当前没有素材节点直接引用这些文件。'}</p>{affectedScripts.size > 0 && <p>相关的 {affectedScripts.size} 个处理节点将标记为待更新。</p>}</div>
+         {wrongOwner || staleFolder ? <p role="status">{wrongOwner ? files.error || '正在读取所属工作流…' : '目录内容已变更，请取消并刷新后再删除。'}</p> :
+        <div className="delete-impact"><span>画布引用：<strong>{deleteReferences.length} 个素材节点</strong></span><p>{deleteReferences.length ? '引用这些文件的素材节点及连线将从画布移除。' : '当前没有素材节点直接引用这些文件。'}</p>{affectedScripts.size > 0 && <p>相关的 {affectedScripts.size} 个处理节点将标记为待更新。</p>}</div>}
         <p className="muted">这些文件尚未保存的内容修改也会丢弃。</p>
-        <div><button className="button" disabled={files.busy} onClick={() => setDeleteTarget(null)}>取消</button><button className="button primary" disabled={files.busy} onClick={confirmAssetDelete}>{files.busy ? <LoaderCircle size={14} className="status-spinner"/> : <Trash2 size={14} />}{files.busy ? '删除中…' : deleteTarget.folder ? '确认删除文件夹' : '确认删除素材'}</button></div>
+        <div><button className="button" disabled={files.busy} onClick={() => setDeleteTarget(null)}>取消</button><button className="button primary" disabled={files.busy || wrongOwner || staleFolder} onClick={confirmAssetDelete}>{files.busy ? <LoaderCircle size={14} className="status-spinner"/> : <Trash2 size={14} />}{files.busy ? '删除中…' : deleteTarget.folder ? '确认删除文件夹' : '确认删除素材'}</button></div>
       </div>
     </Modal>}
   </div>;
