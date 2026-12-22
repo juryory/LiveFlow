@@ -2,7 +2,7 @@ const express = require('express');
 const managed = require('./managed');
 const auth = require('../../utils/settingsAuth');
 const {fail} = require('./graph');
-const {startUpload} = require('./cos-storage');
+const {startUpload, cancelUpload} = require('./cos-storage');
 
 function createCosRouter(service) {
   const router = express.Router();
@@ -15,6 +15,7 @@ function createCosRouter(service) {
       if (req.method!=='GET' && req.get('origin') && req.get('origin')!==req.protocol+'://'+req.get('host')) return res.sendStatus(403);
       if (policy.manageCos || (req.method==='POST' && req.path.startsWith('/upload/'))) return next();
     }
+    if (!policy && require('./drive-access').directDriveAccess(req)) return next();
     if (auth.isSettingsPasswordEnabled()) return auth.requireSettingsAuth(req, res, next);
     if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return res.status(403).json({error: '请先配置访问密码'});
     next();
@@ -69,7 +70,7 @@ function createCosRouter(service) {
     keys=keys.map(key=>realKey(storage,key));
     // Validate all requested paths before issuing the first deletion.
     const root = `${storage.root}/`;
-    if (keys.some(key => !key.startsWith(root) || Buffer.byteLength(key) > 1024 || /[\\\u0000-\u001f\u007f]/.test(key) || key.split('/').some(part => !part || part === '.' || part === '..'))) fail('云端路径不在当前 COS 目录内');
+    if (keys.some(key => (!key.startsWith(root) || key===root) || Buffer.byteLength(key) > 1024 || /[\\\u0000-\u001f\u007f]/.test(key) || key.replace(/\/$/,'').split('/').some(part => !part || part === '.' || part === '..'))) fail('云端路径不在当前 COS 目录内');
     service.cloudDeletion = true;
     try {
       const failed = [], deleted = [];
@@ -97,6 +98,9 @@ function createCosRouter(service) {
       }
       res.json({deleted, failed});
     } finally {service.cloudDeletion = false;}
+  }));
+  router.post('/upload/:projectId/cancel', wrap(async (req, res) => {
+    res.json(await cancelUpload(service, req.params.projectId, req.body?.transferId));
   }));
   router.post('/upload/:projectId', wrap(async (req, res) => {
     res.status(202).json(startUpload(service, req.params.projectId, req.body?.assetIds));

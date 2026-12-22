@@ -4,7 +4,7 @@ const COS = require('cos-nodejs-sdk-v5');
 const {settingsStore} = require('../../config/settingsStore');
 const {requireCosConfiguration} = require('../../utils/cosConfiguration');
 const {normalizeCosPrefix, DEFAULT_COS_PREFIX} = require('../../utils/cosPath');
-const {createArchivePlan, safeComponent} = require('./archive-service');
+const {createArchivePlan} = require('./archive-service');
 const {fail} = require('./graph');
 
 function createCosStorage({client, configuration, prefix} = {}) {
@@ -19,6 +19,11 @@ function createCosStorage({client, configuration, prefix} = {}) {
     return value;
   };
   return {
+    driveCall: call, driveKey: key,
+    driveDownload: (target, seconds, filename = path.posix.basename(target)) => call('getObjectUrl', {
+      Key: key(target), Sign: true, Expires: seconds,
+      Query: {'response-content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(path.posix.basename(filename)).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16))}
+    }).then(data => data.Url),
     root, bucket: config.bucket, region: config.region,
     async exists(target, collection) {
       try {
@@ -35,14 +40,37 @@ function createCosStorage({client, configuration, prefix} = {}) {
         throw error;
       }
     },
-    upload: (file, target, onProgress) => call('uploadFile', {Key: key(target), FilePath: file, onProgress}),
-    async list(prefix = `${root}/`) {
+    async upload(file, target, onProgress, signal) {
+      signal?.throwIfAborted();
+      let task, abort;
+      const cancelled = new Promise((_, reject) => {
+        abort = () => {
+          reject(signal.reason);
+          if (task) cos.cancelTask(task);
+        };
+        signal?.addEventListener('abort', abort, {once:true});
+      });
+      try {
+        return await Promise.race([cancelled, call('uploadFile', {
+          Key: key(target), FilePath: file, onProgress,
+          onTaskReady(id) {
+            task = id;
+            // The SDK registers the task after this callback returns.
+            if (signal?.aborted) queueMicrotask(() => cos.cancelTask(id));
+          }
+        })]);
+      } finally {
+        signal?.removeEventListener('abort', abort);
+      }
+    },
+    async list(prefix = `${root}/`, includePackages = false) {
       if (prefix !== `${root}/`) key(prefix.replace(/\/$/, ''));
       const objects = []; let marker = '';
       do {
         const page = await call('getBucket', {Prefix: prefix, Marker: marker, MaxKeys: 1000});
         const files = page.Contents || [];
         for (const file of files) if (file.Key && file.Key !== prefix && file.Key.startsWith(prefix)) {
+          if (!includePackages && file.Key.startsWith(root+'/.liveflow-share/')) continue;
           objects.push({key: file.Key, name: file.Key.slice(root.length + 1), size: Number(file.Size) || 0, modified: file.LastModified});
         }
         if (page.IsTruncated !== true && page.IsTruncated !== 'true') break;
@@ -59,21 +87,24 @@ function createCosStorage({client, configuration, prefix} = {}) {
       const result = await call('getObject', {Key: key(target), Range: 'bytes=0-2097151'});
       return Buffer.from(result.Body).subarray(0, 2097152).toString('utf8');
     },
-    remove: target => call('deleteObject', {Key: key(target)})
+    remove: target => call('deleteObject', {Key: typeof target==='string' && target.endsWith('/')
+      ? key(target.slice(0,-1))+'/' : key(target)})
   };
 }
 
 // Upload only registered, validated files, including every member of collections.
 // Keep the destination snapshot for retries; settings changes cannot redirect a
 // partially uploaded artifact to another bucket or silently overwrite a version.
-async function uploadAssets(service, project, assetIds, taskId, storage) {
+async function uploadAssets(service, project, assetIds, taskId, storage, signal) {
   let storageError;
   if (!storage) try {storage = service.cosFactory();} catch (error) {storageError = error;}
   for (const id of assetIds) {
+    if (signal?.aborted) break;
     const asset = project.assets.find(item => item.id === id);
     if (!asset || asset.url) fail('请选择可上传的本地文件');
     const previous = asset.cos;
     if (previous?.status === 'completed' && previous.relativePath === asset.relativePath) continue;
+    if (signal) project.cloudTransfer.currentId = id;
     asset.cos = {...previous, status: 'uploading', progress: 0, error: null};
     const save = () => {
       for (const runtime of Object.values(project.runtime)) runtime.outputs = (runtime.outputs || []).map(output => output.id === id ? {...asset} : output);
@@ -85,12 +116,18 @@ async function uploadAssets(service, project, assetIds, taskId, storage) {
       const plan = await createArchivePlan(service, project.id, {assetId: id, includeFolders: true});
       const entries = plan.entries.filter(entry => !entry.directory);
       if (!entries.length || entries.some(entry => !entry.path)) fail('文件集合为空或不能上传');
-      const names = entries.map(entry => entry.name.slice(entry.name.indexOf('/') + 1));
+      const {uploadName}=await import('../../shared/file-organization.mjs');
+      const prefix=plan.assetParent?.match(/^\d{8}_\d{4}_/)?.[0];
+      const names = entries.map(entry => {
+        // Keep collection members intact so relative references still resolve.
+        const [first,...rest]=entry.name.slice(entry.name.indexOf('/')+1).split('/');
+        const name=prefix && !/^\d{8}_\d{4}_/.test(first) ? prefix+first : uploadName(first,Date.parse(asset.createdAt));
+        return [name,...rest].join('/');
+      });
       if (previous?.destination && previous.relativePath === asset.relativePath) {
         if (previous.bucket !== storage.bucket || previous.region !== storage.region || previous.root !== storage.root) fail('COS 配置已变更，请恢复原存储桶和目录后重试此文件');
       } else {
-        const root = `${storage.root}/${safeComponent(project.name).slice(0, 60)}__${project.id.slice(0, 8)}`;
-        const parent = [root, plan.assetParent].filter(Boolean).join('/');
+        const parent = [storage.root, plan.assetParent].filter(Boolean).join('/');
         const reserved = new Set(project.assets.flatMap(a => a.cos?.entries?.map(e => e.key) || []));
         const conflict = names.some(name => reserved.has(parent + '/' + name));
         let destination = parent;
@@ -106,14 +143,16 @@ async function uploadAssets(service, project, assetIds, taskId, storage) {
       let loaded = 0, lastSave = 0;
       save();
       for (const entry of entries) {
+        signal?.throwIfAborted();
         if (taskId) require('../../utils/cancellation').throwIfCancelled(taskId);
         const target = asset.cos.entries.find(item => item.relativePath === path.relative(service.projectDir(project.id), entry.path))?.key;
         if (!target) fail('本地文件集合已变更，请重新生成后上传');
         if (!asset.cos.completedKeys.includes(target)) {
           await storage.upload(entry.path, target, progress => {
+            if (signal?.aborted || asset.cos.status !== 'uploading') return;
             asset.cos.progress = Math.min(99, Math.round((loaded + Math.min(entry.stats.size, progress.loaded || 0)) / (total || 1) * 100));
             if (Date.now() - lastSave > 1500) {save(); lastSave = Date.now();}
-          });
+          }, signal);
           asset.cos.completedKeys.push(target);
         }
         loaded += entry.stats.size;
@@ -121,6 +160,11 @@ async function uploadAssets(service, project, assetIds, taskId, storage) {
       }
       asset.cos.status = 'completed'; asset.cos.progress = 100; asset.cos.completedAt = new Date().toISOString();
     } catch (error) {
+      if (signal?.aborted) {
+        asset.cos.status = 'cancelled';
+        save();
+        break;
+      }
       asset.cos.status = 'failed';
       asset.cos.error = error.status === 400 ? error.message : '上传失败，请检查 COS 配置、权限或网络后重试';
       if (taskId) service.log(project, `COS 上传失败：${asset.name}；本地产物已保留`, asset.producerNodeId);
@@ -135,17 +179,30 @@ function startUpload(service, id, assetIds) {
   if (!Array.isArray(assetIds) || !assetIds.length || assetIds.length > project.assets.length || new Set(assetIds).size !== assetIds.length
     || assetIds.some(id => !project.assets.some(asset => asset.id === id && !asset.url))) fail('请选择有效的本地文件');
   const storage = service.cosFactory(); // Snapshot the destination for this batch.
-  project.cloudTransfer = {status: 'uploading', assetIds, startedAt: new Date().toISOString()};
+  const controller = new AbortController();
+  project.cloudTransfer = {id:randomUUID(), status: 'uploading', assetIds, startedAt: new Date().toISOString()};
   service.store.save(project);
   service.cloudActive.add(id);
   service.activeCloudProjects.set(id, project);
-  const promise = Promise.resolve().then(() => uploadAssets(service, project, assetIds, undefined, storage)).then(() => {
+  service.cloudControllers.set(id, controller);
+  const promise = Promise.resolve().then(() => uploadAssets(service, project, assetIds, undefined, storage, controller.signal)).then(() => {
     project.cloudTransfer.status = assetIds.some(id => project.assets.find(asset => asset.id === id)?.cos?.status === 'failed') ? 'failed' : 'completed';
   }).catch(() => {project.cloudTransfer.status = 'failed';}).finally(() => {
+    if (controller.signal.aborted) project.cloudTransfer.status = 'cancelled';
+    project.cloudTransfer.completed = project.assets.filter(a => assetIds.includes(a.id) && a.cos?.status === 'completed').length;
+    delete project.cloudTransfer.currentId;
+    service.cloudControllers.delete(id);
     try {service.store.save(project);} finally {service.cloudActive.delete(id); service.activeCloudProjects.delete(id);}
   });
   service.cloudPromises.set(id, promise);
   promise.then(() => service.cloudPromises.delete(id), () => service.cloudPromises.delete(id));
   return project;
 }
-module.exports = {createCosStorage, uploadAssets, startUpload};
+async function cancelUpload(service, id, transferId) {
+  const project = service.get(id);
+  if (!transferId || project.cloudTransfer?.id !== transferId) fail('上传批次已变化，请刷新后重试');
+  service.cloudControllers.get(id)?.abort();
+  await service.cloudPromises.get(id);
+  return project;
+}
+module.exports = {createCosStorage, uploadAssets, startUpload, cancelUpload};

@@ -73,7 +73,37 @@ function VersionFolder({group, projectId, folderId, onOpen}) {
   </article>;
 }
 
-export default function ArtifactBrowser({project, catalog = {}, busy = false, initialFolderId, onExitFolder, rootAssetId = null, navigationKey = 0, inspectedAssetId, onInspect, onDragAsset, onDelete, onDeleteFolder, onUploadCos}) {
+function CosTransfer({project, onCancel}) {
+  const [stopping,setStopping] = useState(false);
+  const [error,setError] = useState('');
+  const transfer = project.cloudTransfer;
+  const ids = new Set(transfer.assetIds);
+  const batch = project.assets.filter(a => ids.has(a.id));
+  const current = batch.find(a => a.id === transfer.currentId);
+  const done = transfer.completed ?? batch.filter(a => a.cos?.status === 'completed').length;
+  const total = ids.size;
+  const active = transfer.status === 'uploading';
+  const percent = current?.cos?.status === 'uploading' ? current.cos.progress || 0 : 0;
+  const progress = Math.floor((done * 100 + percent) / total);
+  async function cancel() {
+    setStopping(true);
+    try { await onCancel(transfer.id); }
+    catch (e) { setError(e.message); setStopping(false); }
+  }
+  return <div className="cos-transfer">
+    <div role="status">
+      {active ? <>
+        <strong>COS 上传中 · {progress}%</strong>　已上传 {done}/{total} 项
+        <progress aria-label="COS 上传进度" max="100" value={progress}/>
+        <small title={current?.name}>{current ? current.name+' · '+percent+'%' : '正在准备上传…'}</small>
+      </> : <span>{({completed:'COS 上传完成',cancelled:'已取消，已上传文件保留',failed:'上传未全部成功，可重试'})[transfer.status]} · 已上传 {done}/{total} 项</span>}
+      {active && error && <small role="alert">{error}</small>}
+    </div>
+    {active && <button className="button" disabled={stopping} onClick={cancel}>{stopping?'正在取消…':'取消上传'}</button>}
+  </div>;
+}
+
+export default function ArtifactBrowser({project, catalog = {}, busy = false, initialFolderId, onExitFolder, rootAssetId = null, navigationKey = 0, inspectedAssetId, onInspect, onDragAsset, onDelete, onDeleteFolder, onUploadCos, onCancelCos}) {
   const index = useMemo(() => buildFileFolders(project || {}, catalog), [project, catalog]);
   const [folderId, setFolderId] = useState(null);
   const [versionGroupId, setVersionGroupId] = useState(null);
@@ -124,12 +154,20 @@ export default function ArtifactBrowser({project, catalog = {}, busy = false, in
     const sharedIds = new Set(index.folders.filter(other => other.id !== item.id).flatMap(other => other.assets.map(asset => asset.id)));
     onDeleteFolder?.({...item, sharedCount: item.assets.filter(asset => sharedIds.has(asset.id)).length});
   };
+  const uploadScope = folder ? (versionGroup?.assets || (directory === 'process' ? folder.processDirectory.assets : folder.assets)) : project?.assets || [];
+  const pending = uploadScope.filter(asset => !asset.url && asset.cos?.status !== 'completed');
+  const transfer = project?.cloudTransfer;
+  const uploading = transfer?.status === 'uploading';
   return <section className="artifact-browser" aria-label="任务文件">
-    <div className="cos-toolbar"><button className="button" disabled={busy || !(folder ? (versionGroup?.assets || (directory === 'process' ? folder.processDirectory.assets : folder.assets)) : project?.assets || []).some(asset => !asset.url && asset.cos?.status !== 'completed')} onClick={() => onUploadCos?.((folder ? (versionGroup?.assets || (directory === 'process' ? folder.processDirectory.assets : folder.assets)) : project?.assets || []).filter(asset => !asset.url && asset.cos?.status !== 'completed').map(asset => asset.id)).catch(() => {})}>{folder ? '上传此目录到 COS' : '上传项目文件到 COS'}</button><small>已同步的文件会跳过，上传不删除本地文件。</small></div>
+    <div className="cos-toolbar">
+      {!uploading && <button className="button" disabled={busy || !pending.length} onClick={() => onUploadCos?.(pending.map(a => a.id)).catch(() => {})}>{folder ? '上传此目录到 COS' : '上传项目文件到 COS'}</button>}
+      {uploading || (transfer?.id && uploadScope.some(a => transfer.assetIds.includes(a.id)))
+        ? <CosTransfer key={transfer.id} project={project} onCancel={onCancelCos}/>
+        : <small>已同步的文件会跳过，上传不删除本地文件。</small>}
+    </div>
     <header className="artifact-task-heading">
       <nav className="artifact-breadcrumbs" aria-label="文件位置"><button onClick={goBack} aria-current={!folder ? 'page' : undefined}><FolderArchive size={13} />全部文件</button>{folder && <><ChevronRight size={12} />{versionGroup || directory === 'process' ? <button className="artifact-source-crumb" onClick={goToRoot} title={folder.name}>{folder.name}</button> : <span aria-current="page" title={folder.name}>{folder.name}</span>}</>}{folder && directory === 'process' && <><ChevronRight size={12}/>{versionGroup ? <button onClick={goToSource}>过程文件</button> : <span aria-current="page">过程文件</span>}</>}{versionGroup && <><ChevronRight size={12}/><span aria-current="page" title={versionGroup.name}>{versionGroup.name}</span></>}</nav>
       <div className="artifact-task-heading-row"><div className="artifact-task-title"><span>{folder ? <Folder size={24} /> : <FolderArchive size={24} />}</span><div><h1>{versionGroup?.name || (folder && directory === 'process' ? '过程文件' : folder?.name) || project?.name || '尚未选择任务'}</h1><p>{versionGroup ? '同一流程的各次生成记录，保留每个版本的内容。' : folder ? folder.kind === 'unresolved' ? '保留来源待确认的文件，避免归入不相关素材。' : '共 ' + folder.assets.length + ' 份文件，含过程文件。下方列表按当前目录统计。' : '按原始素材整理文件夹，每份素材的成果和历史版本集中存放。'}</p></div></div>{project?.id && <ArchiveLink className="button artifact-archive-download" href={projectArchiveUrl(project.id, {folderId: folder?.id, versionGroupId: versionGroup?.id, directory: folder && directory === 'process' ? 'process' : undefined})} download><FolderArchive size={14}/>{versionGroup ? '打包下载这些版本' : folder && directory === 'process' ? '打包下载过程文件' : folder ? '打包下载此素材' : '打包下载项目'}</ArchiveLink>}</div>
-      {folder && directory === 'root' && !versionGroup && <div className="artifact-folder-actions"><button className="button" disabled={busy || !folder.assets.length} onClick={() => requestFolderDelete(folder)}><Trash2 size={14}/>删除此文件夹</button></div>}
       <div className="artifact-overview" aria-label={folder ? '素材文件夹统计' : '任务文件统计'}>
         <div><FolderInput size={16} /><span>{versionGroup ? '版本数量' : folder ? '原始素材' : '素材文件夹'}</span><strong>{versionGroup ? versionGroup.assets.length : folder ? folder.inputs.length : index.folders.filter(item => item.kind === 'source').length}<small> {folder ? '份' : '个'}</small></strong></div>
         <div><Check size={16} /><span>当前成果</span><strong>{overview.current.length}<small> 份</small></strong></div>

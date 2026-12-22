@@ -42,6 +42,7 @@ class CanvasService {
     this.cloudActive = new Set();
     this.activeCloudProjects = new Map();
     this.cloudPromises = new Map();
+    this.cloudControllers = new Map();
     this.active = new Map();
     for (const project of this.store.list()) {
       let changed = false;

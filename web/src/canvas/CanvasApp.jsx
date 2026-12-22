@@ -2,7 +2,7 @@ import {uuid} from './uuid.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import liveFlowLogo from '../../../assets/liveflow-logo.png';
 import { exportCanvas } from './export-canvas';
-import { LogOut, ImageDown } from 'lucide-react';
+import { Cloud, LogOut, ImageDown } from 'lucide-react';
 import { ReactFlow, Background, Controls, MiniMap, SelectionMode, useKeyPress } from '@xyflow/react';
 import { LayoutGrid, FolderOpen, Workflow, Settings, Sun, Moon, Clock, Plus, Copy, Search, Play, Square, Upload, Link, Check, Download, ChevronDown, ChevronRight, X, RotateCcw, PanelRightClose, FileText, AlertCircle, LoaderCircle, ArrowUpRight, Trash2, GripVertical } from 'lucide-react';
 import { useProject } from './useProject';
@@ -590,7 +590,11 @@ export default function CanvasApp() {
     <header className="topbar">
       <div className="brand"><img className="liveflow-brand-mark" src={liveFlowLogo} alt="" />LiveFlow <span>让内容，自由流动。</span></div>
       <div className="top-actions">
-        {!catalog.runtime?.lan && (!catalog.runtime?.managed || catalog.runtime.managed.manageCos) && <button className="button" disabled={busy || assetDirty || loading} onClick={() => state.save().then(() => setModal('cos')).catch(noop)}>COS 云端文件</button>}<span className="product-version">WORKSPACE</span>
+        {!catalog.runtime?.lan && (!catalog.runtime?.managed || catalog.runtime.managed.manageCos) && (catalog.runtime?.edition==='cloud' && !catalog.runtime.managed ?
+          <a className="drive-launch" href="/drive" target="_blank" rel="noopener noreferrer" aria-label="COS 云端文件" title="打开 COS 云端文件">
+            <Cloud size={17} strokeWidth={1.9}/><span>云盘</span><ArrowUpRight size={13} strokeWidth={2} aria-hidden="true"/>
+          </a> :
+          <button className="drive-launch" aria-label="COS 云端文件" title="打开 COS 云端文件" disabled={busy || assetDirty || loading} onClick={() => state.save().then(() => setModal('cos')).catch(noop)}><Cloud size={17}/><span>云盘</span></button>)}<span className="product-version">WORKSPACE</span>
         <div className="theme-switch" role="group" aria-label="主题模式"><button aria-label="自动主题" title="自动主题：本地时间 07:00–19:00 亮色，其余时间深色" aria-pressed={themeMode === 'auto'} className={themeMode === 'auto' ? 'active' : ''} onClick={() => setThemeMode('auto')}><Clock size={16} /></button><button aria-label="浅色主题" title="始终使用浅色主题" aria-pressed={themeMode === 'light'} className={themeMode === 'light' ? 'active' : ''} onClick={() => setThemeMode('light')}><Sun size={16} /></button><button aria-label="深色主题" title="始终使用深色主题" aria-pressed={themeMode === 'dark'} className={themeMode === 'dark' ? 'active' : ''} onClick={() => setThemeMode('dark')}><Moon size={16} /></button></div>
         <button className={`save-status ${saveState === 'error' ? 'has-error' : ''}`} disabled={!project || busy} onClick={() => state.save().catch(noop)}>{saveState === 'saving' ? <LoaderCircle size={13} className="status-spinner" /> : <Check size={13} />}{saveLabels[saveState]}</button>
         <input ref={workflowFileRef} type="file" accept=".json,application/json" hidden aria-label="选择工作流文件" onChange={async event => {
@@ -703,7 +707,7 @@ export default function CanvasApp() {
         <div className="canvas-help">右键新建 <span>·</span> 左键框选 <span>·</span> 中键 / 空格＋拖动平移 <span>·</span> Ctrl / ⌘ 多选 <span>·</span> 滚轮缩放</div>
       </> : <AllFiles project={fileProject} catalog={catalog} busy={files.busy} onChoose={changeFile}
         activeProject={project} inspectedAssetId={libraryInspection?.assetId}
-        onUploadCos={files.uploadCos} onDelete={requestAssetDelete} onDeleteFolder={requestFolderDelete} />}
+        onUploadCos={files.uploadCos} onCancelCos={files.cancelCos} onDelete={requestAssetDelete} onDeleteFolder={requestFolderDelete} />}
       {view === '画布' && <div className={`run-log ${logOpen ? 'expanded' : ''}`}><button onClick={() => setLogOpen((value) => !value)}><ChevronDown size={15} /><strong>运行记录</strong>{project?.run ? <StatusBadge status={project.run.status} /> : <span className="log-idle">尚未运行</span>}<span className="latest-log">{lastLog?.message || '连接好素材和处理节点后，点击运行工作流。'}</span><span className="log-detail">{logOpen ? '收起' : '详情'}<ChevronRight size={13} /></span></button>{logOpen && <div className="log-lines">{logs.length ? logs.map((item, index) => <p key={index}><time>{item.at ? new Date(item.at).toLocaleTimeString('zh-CN') : ''}</time>{item.message}</p>) : <p>暂无执行日志</p>}{project?.run?.error && <p className="inline-error">{project.run.error}</p>}</div>}</div>}
     </main>
 

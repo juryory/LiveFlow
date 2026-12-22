@@ -88,3 +88,10 @@ test('a new upload with the same name cannot move older outputs or prompt snapsh
   assert.deepEqual(folder.assets.map(a=>a.id).sort(),['old','p','v1','v2']);
   assert.equal(index.folders.find(f=>f.id==='source:new').assets.length,1);
 });
+
+test('COS upload names use Shanghai time and keep an existing timestamp',async()=>{
+  const {uploadName}=await import('../../shared/file-organization.mjs');
+  const name=uploadName('录制.mp4',Date.parse('2026-12-15T16:03:59Z'));
+  assert.equal(name,'20261216_0003_录制.mp4');
+  assert.equal(uploadName(name,Date.now()),name);
+});

@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云盘 · LiveFlow</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fb;color:#192541;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+header,nav,.bar,.row,.flex{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{padding:16px 5%;background:#fff;border-bottom:1px solid #e6ebf3}strong{font-size:19px;letter-spacing:-.6px}
+.logo{background:#315cdd;color:white;padding:3px 10px;border-radius:10px;font-size:19px;font-weight:800}
+main{max-width:1320px;margin:auto;padding:36px 5%}h1{font-size:29px;margin:0}h2{margin:0 0 16px}
+button,input,select,a{font:inherit;color:inherit;padding:8px 13px;background:white;border:1px solid #dce2ee;border-radius:9px;text-decoration:none}
+button,a,select{cursor:pointer}button:hover,a:hover{background:#edf3ff;color:#234fd9}.primary{background:#315cdd;color:white;border-color:#315cdd}
+.push{margin-left:auto}.muted,small{color:#687894}nav{margin:22px 0 12px}.bar{margin:20px 0}
+nav button,.row button{background:transparent;border:none;padding:6px;color:#315cbd}.row button:hover{background:#eef3ff}
+.panel,dialog{background:white;border:1px solid #e2e7f0;box-shadow:0 5px 24px #23375807;border-radius:16px}
+.row{padding:13px 18px;border-bottom:1px solid #edf0f5}.row:last-child{border:0}.row:hover{background:#fafcff}
+.row .name{flex:1;text-align:left;overflow-wrap:anywhere;color:#182948;font-weight:550;min-width:130px}
+.icon{width:42px;text-align:center;color:#3460cf;background:#eaf0ff;font-size:11px;padding:8px 0;border-radius:9px;font-weight:bold}
+.folder{background:#fff2cf;color:#956a18}.size{width:83px}.date{width:152px}.actions{width:320px;display:flex;justify-content:flex-end}
+dialog{width:min(92%,470px);padding:26px;max-height:90vh;color:inherit}dialog::backdrop{background:#101f4166}
+dialog input,dialog select{width:100%;margin:6px 0 16px}dialog:has(iframe),dialog:has(video),dialog:has(img){width:min(92%,900px)}
+video,img,audio{max-width:100%;max-height:65vh;display:block;margin:auto}pre{white-space:pre-wrap;max-height:54vh;overflow:auto}
+p,h2{overflow-wrap:anywhere}.empty{padding:64px 20px;text-align:center;color:#687894}
+#msg{color:#994600}#progress{color:#305bc2} [hidden]{display:none!important}
+@media(max-width:850px){.date{display:none}.actions{width:100%;justify-content:flex-start}.row{gap:4px;padding:12px}.bar input{width:100%}main{padding-top:22px}}
+progress{width:100%;height:12px;accent-color:#315cdd}
+.share-job{padding:16px 0;border-top:1px solid #e6ebf3;overflow-wrap:anywhere}
+.share-job b{font-size:15px;flex:1;min-width:100px}
+.share-job small{display:block;margin:6px 0}
+dialog:has(#jobs){width:min(92%,640px)}
+#queue{background:#edf3ff;border-radius:12px;padding:10px 16px;margin:14px 0;color:#2149ad;cursor:pointer}
+#queue progress{max-width:240px;flex:1}
+button.danger,.row button.danger{color:#b32632}
+button.danger:hover{background:#fff0ef}
+button.danger:disabled{opacity:.45;cursor:default}
+button.confirm-delete{background:#b32632;color:white}
+.actions{flex-wrap:wrap}
+.delete-list{max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fb;border-radius:8px;padding:12px}
+</style>
+<header><span class="logo">∿</span><strong>LiveFlow</strong><span class="muted"> / 云盘</span><a class="push" href="/canvas/">返回画布 ↗</a><button id="logout" hidden>退出</button></header>
+<main>
+<div id="opening" class="empty" role="status">正在打开云盘…</div>
+<section hidden id="gate" class="panel" style="max-width:440px;margin:9vh auto;padding:32px">
+<h2 id="title">登录云盘</h2><form id="login"><input id="secret" type="password" autocomplete="current-password" placeholder="LiveFlow 设置密码" required style="width:100%"><p id="err"></p><button class="primary" id="enter">登录</button></form></section>
+<section id="disk" hidden>
+<div class="flex"><h1>我的云盘</h1><button class="push" id="manage">分享管理</button><button id="mkdir">＋ 新建文件夹</button><button class="primary" id="upload">↑ 上传文件</button></div>
+<div class="muted" id="stats"></div>
+<div class="flex" id="queue" hidden><span id="phase"></span><progress max="100" id="bar"></progress><button class="push" id="details">查看任务</button></div><input hidden multiple type="file" id="picker"><div class="bar"><input type="search" id="search" placeholder="搜索全部文件"><select id="sort"><option>最近修改</option><option>大小从高到低</option><option>名称 A–Z</option></select><button id="reload">刷新</button><span class="push muted" id="progress"></span></div>
+<div class="flex"><button id="all">全选当前目录</button><button id="none">取消选择</button><button class="primary" id="zip" disabled>打包下载</button><button id="bundle" class="primary" disabled>打包分享</button><button id="deleteSelected" class="danger" disabled>删除所选</button><small id="policy" class="push"></small></div><nav id="crumb"></nav><div id="msg" role="status"></div><div class="panel" id="list"></div>
+</section></main>
+<dialog id="box"><button style="float:right" onclick="this.parentNode.close()">关闭</button><h2 id="heading"></h2><div id="body"></div></dialog>
+<script>
+const $=id=>document.getElementById(id),box=$('box'),body=$('body');
+const base='/api/drive/',cos='/api/canvas/cos';
+const selected=new Set();
+let deleting=false;
+let retention=false;
+const isFile=f=>!f.name.endsWith('/.lf-folder')&&!f.name.endsWith('/');
+function selection(){
+ $('zip').textContent='打包下载 ZIP · '+selected.size;
+ $('zip').disabled=$('bundle').disabled=!selected.size;
+ $('deleteSelected').disabled=!selected.size||deleting;
+ $('deleteSelected').textContent='删除所选 · '+selected.size;
+}
+function checkbox(items,label){
+ const x=el('input','');x.type='checkbox';x.setAttribute('aria-label','选择 '+label);
+ const count=items.filter(f=>selected.has(f.key)).length;
+ x.disabled=!items.length;x.checked=!!count&&count===items.length;x.indeterminate=count>0&&!x.checked;
+ x.onchange=()=>{for(const f of items)x.checked?selected.add(f.key):selected.delete(f.key);draw()};
+ return x
+}
+$('none').onclick=()=>{selected.clear();draw()};
+$('zip').onclick=runZip;
+$('bundle').onclick=()=>bundle([...selected]);
+function bundle(keys,label='已选文件'){
+ const hours=choose([[1,'1 小时'],[24,'1 天'],[168,'7 天'],[720,'30 天']]);
+ const filesByKey=new Map(files.map(f=>[f.key,f]));
+ const bytes=keys.reduce((n,k)=>n+filesByKey.get(k).size,0);
+ const status=el('p','提交后可关闭页面，在分享管理中复制直链。持有链接即可下载。有效期不超过最早到期的文件，删除原件不会撤销已生成的副本。','muted');
+ const create=btn('提交后台打包',async()=>{
+   create.disabled=true;hours.disabled=true;
+   status.textContent='正在提交任务…';
+   try{
+     const name=label==='已选文件'?'':label.replace(/\/$/,'');
+     await post('bundle',{keys,hours:+hours.value,name});
+     selected.clear();draw();openJobs()
+   }catch(e){status.textContent=e.message}
+   finally{create.disabled=false;hours.disabled=false}
+ },'primary');
+ modal('打包分享',el('p',label+' · '+keys.length+' 个文件 · '+size(bytes)),hours,status,create)
+}
+async function runZip(){
+ try{const result=await post('zip',{keys:[...selected]});location.assign(result.url)}
+ catch(e){$('msg').textContent=e.message}
+}
+let files=[],root='',dir='',folders=[],uploading=false;
+const el=(tag,text,cls='')=>{const x=document.createElement(tag);x.textContent=text;x.className=cls;return x};
+function run(fn){return async ev=>{try{$('msg').textContent='';await fn(ev)}catch(e){
+ if(box.open)body.append(el('p',e.message));else $( $('disk').hidden?'err':'msg').textContent=e.message;
+}}}
+function btn(text,fn,cls){const x=el('button',text,cls);x.onclick=run(fn);return x}
+async function api(url,data,method=data?'POST':'GET'){
+ const raw=data instanceof Blob;
+ const r=await fetch(url,{method,headers:{'X-LiveFlow-Drive':'1','Content-Type':raw?'application/octet-stream':'application/json'},body:raw?data:JSON.stringify(data)});
+ const result=await r.json().catch(()=>({}));
+ if(r.status===401){$('opening').hidden=true;box.close();$('gate').hidden=false;$('disk').hidden=$('logout').hidden=true}
+ if(!r.ok)throw Error(result.error||'请求失败 '+r.status);
+ return result
+}
+const post=(p,v)=>api(base+p,v);
+const size=n=>{let i=0;while(n>=1024&&i<4){i++;n/=1024}return n.toFixed(i?1:0)+' '+['B','KB','MB','GB','TB'][i]};
+const date=v=>new Date(v).toLocaleString('sv-SE').slice(0,16);
+function modal(title,...nodes){$('heading').textContent=title;body.replaceChildren(...nodes);box.showModal()}
+box.onclose=()=>body.replaceChildren();
+function link(label,url){const a=el('a',label);a.href=url;return a}
+function choose(items){const s=el('select','');for(const [k,v] of items)s.add(new Option(v,k));return s}
+function openDir(v){dir=v;$('search').value='';draw()}
+async function load(){
+ const data=await api(cos);
+ files=data.files;root=data.root+'/';
+ const options=await api(base+'options');
+
+ retention=options.retention===data.bucket&&data.root==='liveworkflow/canvas';
+ $('policy').textContent=retention?'云端文件自最后修改起保留 30 天，到期自动删除':'';
+ for(const k of selected)if(!files.some(f=>f.key===k))selected.delete(k);
+ folders=[...new Set(files.flatMap(f=>{const parts=f.name.split('/');return parts.slice(1).map((_,i)=>parts.slice(0,i+1).join('/')+'/')}))];
+ if(!folders.includes(dir))dir='';
+ $('opening').hidden=$('gate').hidden=true;$('disk').hidden=false;$('logout').hidden=options.passwordless;
+ $('stats').textContent=data.bucket+'  /  '+data.root+'　·　'+files.filter(f=>!f.name.endsWith('/.lf-folder')).length+' 个文件　 ·　'+size(files.reduce((n,f)=>n+f.size,0));
+ draw();refreshJobs()
+}
+function draw(){
+ const list=$('list'),nav=$('crumb'),q=$('search').value.trim().toLowerCase();
+ selection();
+ $('all').textContent=q?'全选搜索结果':'全选当前目录（含子目录）';
+ $('all').onclick=()=>{for(const f of files)if(isFile(f)&&(q?f.name.toLowerCase().includes(q):f.name.startsWith(dir)))selected.add(f.key);draw()};
+ list.replaceChildren();nav.replaceChildren(btn('全部文件',()=>openDir('')));
+ let at='';
+ for(const part of dir.split('/').filter(Boolean)){at+=part+'/';const dest=at;nav.append(' / ',btn(part,()=>openDir(dest)))}
+ if(q)nav.append(' / 搜索结果');
+ for(const path of folders.filter(x=>!q&&x.startsWith(dir)&&!x.slice(dir.length,-1).includes('/')).sort()){
+  const row=el('div','','row');row.append(el('span','目录','icon folder'),btn(path.slice(dir.length,-1),()=>openDir(path),'name'));
+  const inside=files.filter(f=>f.name.startsWith(path));
+  const members=inside.filter(isFile);
+  row.prepend(checkbox(members,path));
+  if(members.length)row.append(btn('分享文件夹',()=>bundle(members.map(f=>f.key),path)));
+  row.append(btn('删除文件夹',()=>confirmRemoval(inside,path),'danger'));
+  list.append(row)
+ }
+ const visible=files.filter(f=>!f.name.endsWith('/.lf-folder')&&!f.name.endsWith('/')&&(q?f.name.toLowerCase().includes(q):f.name.startsWith(dir)&&!f.name.slice(dir.length).includes('/')));
+ visible.sort([(a,b)=>Date.parse(b.modified)-Date.parse(a.modified),(a,b)=>b.size-a.size,(a,b)=>a.name.localeCompare(b.name,'zh')][$('sort').selectedIndex]);
+ for(const f of visible){
+  const row=el('div','','row'),actions=el('div','','actions'),name=f.name.split('/').pop();
+  actions.append(btn('预览',()=>preview(f)),btn('下载',async()=>location.assign(await url(f,1))),btn('分享',()=>share(f)),btn('导入画布',()=>importFile(f)),btn('移动/改名',()=>move(f)),btn('删除',()=>confirmRemoval([f]),'danger'));
+  row.title=retention?'自动删除时间 '+date(Date.parse(f.modified)+2592e6):f.name;
+  row.append(checkbox([f],name),el('span',name.includes('.')?name.split('.').pop().slice(0,5).toUpperCase():'FILE','icon'),btn(q?f.name:name,()=>preview(f),'name'),el('small',size(f.size),'size'),el('small',date(f.modified),'date'),actions);
+  list.append(row)
+ }
+ if(!list.childElementCount)list.append(el('div',q?'没有找到匹配的文件':'文件夹为空，点击「上传文件」添加素材','empty'))
+}
+const url=async(f,d=0)=>(await api(cos+'/link?'+new URLSearchParams({key:f.key,download:d}))).url;
+async function preview(f){
+ const name=f.name.split('/').pop(),ext=name.split('.').pop().toLowerCase();
+ const tag=/^(mp4|mov|webm|m4v)$/.test(ext)?'video':/^(jpg|jpeg|png|gif|webp|avif)$/.test(ext)?'img':/^(wav|mp3|aac|flac|ogg|m4a)$/.test(ext)?'audio':'';
+ if(/^(html|htm)$/.test(ext)){
+ const frame=el('iframe','');frame.setAttribute('sandbox','');frame.style='width:100%;height:64vh;border:0;background:white';
+ frame.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; img-src data:; style-src &apos;unsafe-inline&apos;">'+(await api(cos+'/text?key='+encodeURIComponent(f.key))).content;
+ modal(name,frame)
+ }
+ else if(tag){const x=el(tag,'');x.controls=true;x.src=await url(f);modal(name,x)}
+ else if(/^(txt|md|srt|json|csv|html)$/.test(ext))modal(name,el('pre',(await api(cos+'/text?key='+encodeURIComponent(f.key))).content));
+ else modal(name,link('下载查看',await url(f,1)))
+}
+$('deleteSelected').onclick=run(()=>confirmRemoval(files.filter(f=>selected.has(f.key))));
+function confirmRemoval(items,folder=''){
+ if(deleting||!items.length)return;
+ const real=items.filter(isFile);
+ const summary=(folder?'文件夹「'+folder+'」及其子目录，':'')+real.length+' 个文件 · '+size(real.reduce((n,f)=>n+f.size,0));
+ const paths=el('div',real.map(f=>f.name).join('\n'),'delete-list');paths.hidden=!real.length;
+ const warning=el('p','将从 COS 永久删除，原文件直链将失效。画布本地素材和已生成的分享压缩包会保留。','muted');
+ const cancel=btn('取消',()=>box.close());
+ const confirm=btn('确认永久删除',async()=>{
+   if(deleting)return;
+   deleting=true;confirm.disabled=true;cancel.disabled=true;selection();
+   const keys=items.map(f=>f.key),failed=[];
+   let done=0,problem='';
+   try{
+    for(let i=0;i<keys.length;i+=100){
+     $('msg').textContent=confirm.textContent='正在删除 '+i+' / '+keys.length;
+     const result=await api(cos+'/files',{keys:keys.slice(i,i+100)},'DELETE');
+     for(const key of result.deleted)selected.delete(key);
+     done+=result.deleted.length;failed.push(...result.failed)
+    }
+   }catch(e){problem=e.message}
+   finally{
+    deleting=false;
+    if(body.contains(confirm))box.close();
+    selection();
+    if(!$('disk').hidden)await load();
+    $('msg').textContent=problem?'已完成 '+done+' 项，删除中断：'+problem:
+      failed.length?'已删除 '+done+' 项，失败 '+failed.length+' 项，请刷新后重试。':'已删除 '+summary;
+   }
+ },'confirm-delete');
+ const actions=el('div','','flex');actions.append(cancel,confirm);
+ modal(folder?'删除文件夹':'删除云盘文件',el('p',summary),paths,warning,actions)
+}
+function valid(name){if(!name.trim()||['.','..','.lf-folder'].includes(name)||/[\\/]/.test(name))throw Error('请输入有效名称');return name}
+function move(f){
+ const dest=choose([['','根目录'],...folders.map(x=>[x,x])]),name=el('input','');
+ name.value=f.name.split('/').pop();dest.value=f.name.slice(0,-name.value.length);
+ modal('移动或重命名',dest,name,btn('保存',async()=>{await post('move',{key:f.key,target:root+dest.value+valid(name.value)});box.close();await load()},'primary'))
+}
+async function importFile(f){
+ const {projects}=await api('/api/canvas/projects');
+ if(!projects.length)throw Error('请先在画布创建项目');
+ const target=choose(projects.map(p=>[p.id,p.name]));
+ modal('导入项目素材库',el('p',f.name),target,btn('导入',async e=>{e.target.disabled=true;try{await post('import',{project:target.value,key:f.key});modal('已导入素材库',el('p','已打开的画布请刷新后查看。'),link('进入画布','/canvas/'))}finally{e.target.disabled=false}},'primary'))
+}
+let timer,sequence=0,hadActive=false;
+const stages={queued:'排队中',packing:'正在打包',finishing:'正在完成上传',ready:'可下载',failed:'失败',cancelling:'正在取消',cancelled:'已取消'};
+function openJobs(){
+ const list=el('div','正在读取任务…');list.id='jobs';
+ modal('分享管理',el('p','后台任务不受页面关闭影响。有效期从提交时算起，过期记录自动隐藏。','muted'),list);
+ refreshJobs()
+}
+$('manage').onclick=$('queue').onclick=openJobs;
+async function copyShare(url,button){
+ if(navigator.clipboard){await navigator.clipboard.writeText(url)}
+ else{
+  const field=el('input','');field.value=url;field.readOnly=true;
+  button.parentElement.append(field);field.select();
+  if(!document.execCommand('copy'))throw Error('请手动复制链接');
+  field.remove()
+ }
+ button.textContent='已复制'
+}
+function taskButton(job,action,label){
+ return btn(label,async e=>{
+  const button=e.currentTarget;
+  if(action==='cancel'&&!confirm('取消打包「'+job.name+'」？原文件将保留。'))return;
+  if(action==='delete'){
+   const text=job.kind==='file'?'仅移除分享记录，原文件保留，已发出的链接在到期前仍可下载。':
+     '删除「'+job.name+'」的分享记录及对应的 COS 临时压缩包？原文件将保留。';
+   if(!confirm(text))return
+  }
+  button.disabled=true;
+  try{
+   const path='shares/'+job.id;
+   if(action==='delete')await api(base+path,{},'DELETE');
+   else await post(path+'/'+action,{});
+   await refreshJobs()
+  }finally{button.disabled=false}
+ })
+}
+function drawJobs(list,jobs){
+ const previous=new Map(Array.from(list.children).map(x=>[x.dataset.id,x]));
+ if(!jobs.length){list.textContent='暂无分享，选择文件或文件夹即可创建。';return}
+ if(!list.children.length)list.replaceChildren();
+ for(const job of jobs){
+  const old=previous.get(job.id);previous.delete(job.id);
+  const version=[job.status,job.progress,job.finished].join('-');
+  if(old&&old.dataset.version===version)continue;
+  const card=el('div','','share-job'),line=el('div','','flex');
+  card.dataset.id=job.id;card.dataset.version=version;
+  const working=['queued','packing','finishing','cancelling'].includes(job.status);
+  line.append(el('b',job.name),el('span',stages[job.status]+(working?' · '+job.progress+'%':'')));
+  card.append(line,el('small',job.count+' 个文件 · '+size(job.bytes)+' · '+date(job.until)+' 到期'));
+  if(working){
+   const progress=el('progress','');progress.max=100;progress.value=job.progress;
+   card.append(progress,el('small','已读取 '+job.finished+' / '+job.count+' 个文件'))
+   if(job.status!=='cancelling')card.append(taskButton(job,'cancel','取消打包'))
+  }else if(job.status==='ready'){
+   const actions=el('div','','flex');
+   actions.append(btn('复制链接',e=>copyShare(job.url,e.currentTarget),'primary'),link('下载',job.url));
+   actions.append(taskButton(job,'delete',job.kind==='file'?'移除记录':'删除分享'));
+   card.append(actions)
+  }else{
+   if(job.error)card.append(el('p',job.error));
+   card.append(taskButton(job,'retry','重新打包'),taskButton(job,'delete','删除分享'))
+  }
+  if(old)old.replaceWith(card);else list.append(card)
+ }
+ for(const old of previous.values())old.remove()
+}
+async function refreshJobs(){
+ clearTimeout(timer);
+ const seq=++sequence;
+ if($('disk').hidden)return;
+ try{
+  const jobs=await api(base+'shares');
+  if(seq!==sequence)return;
+  const pending=jobs.filter(j=>['queued','packing','finishing','cancelling'].includes(j.status));
+  const job=pending.at(-1);
+  $('manage').textContent='分享管理'+(pending.length?' · '+pending.length:'');
+  if(job){
+   $('queue').hidden=false;$('bar').hidden=false;$('bar').value=job.progress;
+   $('phase').textContent=stages[job.status]+' '+job.progress+'% · '+job.name;
+   hadActive=true
+  }else if(hadActive){
+   $('bar').hidden=true;$('phase').textContent='后台打包已结束，点击查看结果';hadActive=false
+  }else $('queue').hidden=true;
+  if($('jobs'))drawJobs($('jobs'),jobs);
+  if(job||$('jobs'))timer=setTimeout(refreshJobs,job?1500:15000)
+ }catch(e){
+  if(seq!==sequence||$('disk').hidden)return;
+  if($('jobs'))$('jobs').textContent='读取任务失败，正在重连…';
+  timer=setTimeout(refreshJobs,5000)
+ }
+}
+window.addEventListener('focus',refreshJobs);
+function shareInfo(s){
+ const input=el('input','');input.readOnly=true;input.value=s.url;
+ input.onclick=()=>input.select();
+ const copy=btn('复制腾讯云链接',async e=>{
+   input.select();
+   if(navigator.clipboard)await navigator.clipboard.writeText(s.url);
+   else if(!document.execCommand('copy'))throw Error('请手动复制上方链接');
+   e.target.textContent='已复制'
+ },'primary');
+ modal('腾讯云 COS 直链',el('p',date(s.until)+' 到期 · 持有链接即可下载'),input,copy,link('下载文件',s.url))
+}
+function share(f){
+ const hours=choose([[1,'1 小时'],[24,'1 天'],[168,'7 天'],[720,'30 天']]);
+ modal('分享腾讯云直链',el('p',f.name),hours,el('p','无需提取码，链接不能单独撤销。有效期不超过文件剩余保留时间。','muted'),
+ btn('生成链接',async()=>shareInfo(await post('share',{key:f.key,hours:+hours.value})),'primary'))
+}
+$('mkdir').onclick=run(async()=>{const name=prompt('文件夹名称');if(name){await post('folder',{key:root+dir+valid(name)});await load()}});
+$('upload').onclick=()=>$('picker').click();
+$('picker').onchange=run(async e=>{
+ const batch=Array.from(e.target.files),prefix=root+dir;e.target.value='';$('upload').disabled=true;
+ try{
+ for(const f of batch){
+ const {id,offset}=await post('start',{key:prefix+valid(f.name),size:f.size,stamp:f.lastModified});
+ const step=8*1024*1024;
+ for(let i=offset;i<f.size;i+=step){
+ $('progress').textContent=f.name+' · '+Math.floor(i/f.size*100)+'%';
+ await api(base+'chunk/'+id+'?offset='+i,f.slice(i,i+step),'PUT')
+ }
+ await post('finish/'+id,{});$('progress').textContent=f.name+' · 已完成'
+ }
+ }catch(e){$('progress').textContent='中断后可重新选择原文件续传';throw e}
+ finally{$('upload').disabled=false;await load()}
+});
+$('sort').onchange=$('search').oninput=draw;$('reload').onclick=run(load);
+$('logout').onclick=run(async()=>{await api('/api/canvas/settings/auth/logout',{});location.reload()});
+$('login').onsubmit=run(async e=>{
+ e.preventDefault();const password=$('secret').value;$('secret').value='';
+ await api('/api/canvas/settings/auth/login',{password});await load()
+});
+load().catch(e=>{
+ if(!$('opening').hidden)$('opening').replaceChildren(el('p',e.message),btn('重新加载',()=>location.reload()))
+});
+</script></html>

@@ -14,12 +14,16 @@ export function outputDirectory(node, port = 'output', asset = {}) {
 // Use the upload timestamp for both the browser and ZIP, even after a rerun.
 const uploadClock = new Intl.DateTimeFormat('en-GB', {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',
   day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+export function uploadName(name,time) {
+  if (/^\d{8}_\d{4}_/.test(name) || !Number.isFinite(time)) return name;
+  const {year,month,day,hour,minute} = Object.fromEntries(uploadClock.formatToParts(time).map(p=>[p.type,p.value]));
+  return year+month+day+'_'+hour+minute+'_'+name;
+}
 function sourceFolderName(folder) {
   const source = folder.source;
   const time = Date.parse(source?.createdAt);
   if (!Number.isFinite(time)) return folder.name;
-  const {year,month,day,hour,minute} = Object.fromEntries(uploadClock.formatToParts(time).map(p=>[p.type,p.value]));
-  return year+month+day+'_'+hour+minute+'_'+(source.originalName || folder.name);
+  return uploadName(source.originalName || folder.name,time);
 }
 
 export function fileFolderSummaries(project, catalog) {

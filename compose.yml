@@ -8,6 +8,8 @@ services:
       - liveflow-data:/var/lib/liveflow
     environment:
       LIVEFLOW_EDITION: cloud
+      LIVEFLOW_DRIVE_LAN_ORIGIN: "${LIVEFLOW_DRIVE_LAN_ORIGIN:-}"
+      DRIVE_RETENTION_BUCKET: "${DRIVE_RETENTION_BUCKET:-}"
       LIVEFLOW_TRUST_PROXY: "${LIVEFLOW_TRUST_PROXY:-}"
 volumes:
   liveflow-data:

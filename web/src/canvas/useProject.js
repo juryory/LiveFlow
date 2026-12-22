@@ -394,6 +394,13 @@ export function useProject(fileOwnerId) {
       adopt(next);
       return next;
     }),
+    cancelCos: transferId => perform(async () => {
+      const id = projectRef.current.id;
+      const next = unwrapProject(await request(`/cos/upload/${encodeURIComponent(id)}/cancel`, {
+        method:'POST', body:JSON.stringify({transferId})
+      }));
+      if (projectRef.current?.cloudTransfer?.id === transferId) adopt(next, false);
+    }),
     uploadCos: assetIds => perform(async () => {
       await save();
       const next = unwrapProject(await request(`/cos/upload/${encodeURIComponent(projectRef.current.id)}`, {method: 'POST', body: JSON.stringify({assetIds})}));

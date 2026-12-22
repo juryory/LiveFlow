@@ -43,6 +43,7 @@ async function startProductServer({vaultKey, desktopToken, runtimeDir, port = Nu
   const canvas = createCanvasRouter();
   const lan = require('./canvas/lan').createLan(canvas);
   app.use('/api/canvas/settings', createSettingsRouter({runtimeDir,lan,protectedDesktop:!!repository.protected, service:canvas.canvasService}));
+  if (!profile.local) require('./canvas/drive').mountDrive(app,canvas.canvasService,profile);
   app.use('/api/canvas', canvas);
   app.use('/canvas', express.static(path.join(__dirname, '..', 'web', 'dist')));
   app.use('/files', express.static(profile.uploadDir, {setHeaders(res, file) {

@@ -57,14 +57,15 @@ test('automatic COS selection is per output, preserves local bytes and creates u
   assert.equal(f.calls.length, 1);
   const output = first.runtime.writer.outputs.find(asset => asset.outputPort === 'output');
   const {serializeArtifactProject} = await import('../../shared/artifact-names.mjs');
-  const {buildFileFolders} = await import('../../shared/file-organization.mjs');
+  const {buildFileFolders,uploadName} = await import('../../shared/file-organization.mjs');
   const {catalog} = require('./graph');
   const view = serializeArtifactProject(first,catalog);
   const file = view.assets.find(a=>a.id===output.id);
   const index = buildFileFolders(view,catalog);
   const folder = index.folders.find(f=>f.assets.some(a=>a.id===file.id));
-  const expected = [folder.name, index.assetDirectory(file)==='process' && '过程文件',file.name].filter(Boolean).join('/');
-  assert.equal(f.calls[0], f.storage.root+'/'+first.name+'__'+first.id.slice(0,8)+'/'+expected);
+  const stamped=uploadName(file.name,Date.parse(folder.source?.createdAt||file.createdAt));
+  const expected = [folder.name, index.assetDirectory(file)==='process' && '过程文件',stamped].filter(Boolean).join('/');
+  assert.equal(f.calls[0], f.storage.root+'/'+expected);
   assert.equal(output.cos.status, 'completed');
   assert.equal(output.cos.progress, 100);
   assert.equal(first.runtime.writer.outputs.find(asset => asset.outputPort === 'context').cos, undefined);
@@ -140,6 +141,57 @@ test('collection uploads include nested members and resume only unfinished objec
   assert.equal(f.objects.size, 2);
   assert.equal(f.calls.filter(key => key === firstKey).length, 1);
   assert.ok([...f.objects.keys()].some(key => key.endsWith('/nested/second.txt')));
+});
+
+test('manual COS upload starts directly with the timestamped original video folder', async t => {
+  const f = fixture(t);
+  const id = f.project.id;
+  const originalname = '2026-12-18 18-32-08.导播电脑02.美颜.mp4';
+  const file = path.join(f.service.projectDir(id),'sample.mp4');
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  fs.writeFileSync(file,'test');
+  const asset = f.service.addFile(id,{path:file,originalname,size:4});
+  const project = f.service.get(id);
+  project.assets.find(a=>a.id===asset.id).createdAt = '2026-12-20T12:27:00Z';
+  f.service.store.save(project);
+  await f.upload([asset.id]);
+  assert.ok(f.calls[0]?.startsWith(f.storage.root+'/20261220_2027_'+originalname+'/'),f.calls[0]);
+});
+
+test('manual cancellation stops SDK task and queue, ignores late progress and allows retry', async t => {
+  const f = fixture(t);
+  const project = await f.run();
+  const ids = project.assets.filter(a=>!a.url && !a.cos).map(a=>a.id);
+  assert.ok(ids.length >= 2);
+  let progress, started = 0;
+  const cancelled = [];
+  const client = {
+    uploadFile(params) {
+      started++;
+      progress = params.onProgress;
+      params.onTaskReady('in-flight');
+      progress({loaded:1});
+    },
+    cancelTask(id) {cancelled.push(id);}
+  };
+  const original = f.storage.upload;
+  f.storage.upload = createCosStorage({client,configuration:f.storage,prefix:f.storage.root}).upload;
+  const active = startUpload(f.service,project.id,ids);
+  const {cancelUpload} = require('./cos-storage');
+  await assert.rejects(cancelUpload(f.service,project.id,'old-batch'),/批次/);
+  while (!progress && f.service.cloudActive.has(project.id)) await new Promise(resolve=>setImmediate(resolve));
+  const asset = active.assets.find(a=>a.id===ids[0]);
+  assert.ok(asset.cos.progress>0);
+  const result = await cancelUpload(f.service,project.id,active.cloudTransfer.id);
+  assert.deepEqual(cancelled,['in-flight']);
+  assert.equal(started,1);
+  assert.equal(result.cloudTransfer.status,'cancelled');
+  assert.equal(asset.cos.status,'cancelled');
+  const before = asset.cos.progress;
+  progress({loaded:999});
+  assert.equal(asset.cos.progress,before);
+  f.storage.upload = original;
+  assert.equal((await f.upload(ids)).cloudTransfer.status,'completed');
 });
 
 test('manual transfer locks mutations until completion and interrupted transfers recover as retryable', async t => {
