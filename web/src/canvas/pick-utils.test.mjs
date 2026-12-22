@@ -1,6 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {byScore,tc50} from './pick-utils.mjs';
+import {byScore,tc50,markerList} from './pick-utils.mjs';
+test('export uses corrected boundaries, including time zero',()=>{
+ const text=markerList([{k:'0-1',title:'观点',start:1,end:5}],{'0-1':{a:0,b:4.5}});
+ assert.match(text,/观点\n00:00:00:00 → 00:00:04:25/);
+});
 test('50fps timecode rounds to nearest frame with carry',()=>{
  assert.equal(tc50(3600+23*60+4+.08),'01:23:04:04');
  assert.equal(tc50(3600+24*60+22+.8),'01:24:22:40');

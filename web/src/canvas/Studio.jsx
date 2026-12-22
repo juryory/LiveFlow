@@ -1,4 +1,4 @@
-import {tc50,byScore} from './pick-utils.mjs';
+import {tc50,byScore,markerList} from './pick-utils.mjs';
 import React,{useState,useEffect,useMemo,useRef} from 'react';
 import {ArrowLeft,AudioLines,Search,Play,Pause,Check,Copy,RotateCcw,CheckSquare,Square,ChevronLeft,ChevronRight} from 'lucide-react';
 import {request,projectPath,assetContentUrl} from './api';
@@ -63,8 +63,44 @@ function Editor({id,review,doc,project,audio,src,onClose}){
  const [speed,setSpeed]=useState(1),[error,fail]=useState('');
  const player=useRef(),list=useRef(),drag=useRef(),preview=useRef(false);
  const row=all.find(x=>x.k===key),edit=draft[key]||{},a=edit.a??row.start,b=edit.b??row.end;
- const chosen=all.filter(x=>draft[x.k]?.yes),sets=[groups[0],[...groups[1]].sort(byScore),groups[2],chosen];
- const visible=sets[tab].filter(x=>[name(x),x.kind,x.reason,x.rejected,x.summary].join(' ').includes(q.trim()));
+ const [pending,setPending]=useState({}),[scoring,setScoring]=useState(false);
+ const display=x=>draft[x.k]?.title||name(x);
+ const rejected=groups[1].map(x=>({...x,score:x.score??draft[x.k]?.score})).sort(byScore);
+ const missing=rejected.filter(x=>x.score==null);
+ const chosen=all.filter(x=>draft[x.k]?.yes),sets=[groups[0],rejected,groups[2],chosen];
+ const assist=body=>request(projectPath(id)+'/pick-assistant',{method:'POST',body:JSON.stringify(body)});
+ async function suggest(){
+  fail('');
+  setPending(prev=>({...prev,[key]:true}));
+  try{
+   const transcript=doc.lines.filter(([s,e])=>s<b&&e>a).map(l=>l[2]).join('\n');
+   const {titles}=await assist({action:'titles',topic:name(row),transcript,previous:edit.titles?.map(x=>x.title)});
+   update(key,{titles,titleStart:a,titleEnd:b});
+  }catch(e){fail(e.message)}
+  finally{setPending(prev=>({...prev,[key]:false}))}
+ }
+ async function scoreMissing(){
+  fail('');
+  setScoring(true);
+  try{
+   for(let i=0;i<missing.length;i+=6){
+    const batch=missing.slice(i,i+6);
+    const {scores}=await assist({action:'scores',items:batch.map(x=>({title:name(x),summary:x.summary||x.reason}))});
+    batch.forEach((x,j)=>update(x.k,{score:scores[j]}));
+   }
+  }catch(e){fail(e.message)}
+  finally{setScoring(false)}
+ }
+ function downloadMarkers(){
+  const rows=chosen.length?chosen:groups[0];
+  const file=new Blob([markerList(rows,draft)],{type:'text/plain;charset=utf-8'});
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(file);
+  link.download=project.name+'-智能打点.txt';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+ }
+ const visible=sets[tab].filter(x=>[display(x),name(x),x.kind,x.reason,x.rejected,x.summary].join(' ').includes(q.trim()));
  const lo=Math.max(0,row.start-(edit.pre??20)),hi=Math.min(doc.duration,row.end+(edit.post??20));
  const earlier=()=>update(key,{pre:(edit.pre??20)+30});
  const later=()=>update(key,{post:(edit.post??20)+30});
@@ -128,34 +164,39 @@ function Editor({id,review,doc,project,audio,src,onClose}){
  }
  const timer=useRef();
  async function copyTC(side,t){
-  const value=tc50(t);
+  const value=typeof t==='string'?t:tc50(t);
   try{await navigator.clipboard.writeText(value)}
   catch{
    const field=document.createElement('textarea');field.value=value;document.body.appendChild(field);field.select();
    const ok=document.execCommand('copy');field.remove();
-   if(!ok){window.prompt('请手动复制时间码',value);return;}
+   if(!ok){window.prompt('请手动复制',value);return;}
   }
   notify(side);clearTimeout(timer.current);timer.current=setTimeout(()=>notify(''),1400);
  }
  const tcButton=(side,t,label)=><button className="pick-copy" title={'复制'+label+'时间码 · 50 fps'} aria-label={'复制'+label+'时间码'} onClick={()=>copyTC(side,t)}>{stamp(t)}{copied===side?<Check/>:<Copy/>}</button>;
  return <div className="pick">
   <header className="lfx-bar"><a href={'?project='+id} onClick={e=>{if(onClose){e.preventDefault();onClose()}}} title="返回工作流"><ArrowLeft/></a><span className="lfx-logo"><AudioLines/></span><b>LiveFlow</b><i/><strong>选片工作台</strong><span className="lfx-project">{project.name}</span><span className="lfx-space"/><small>{saved?'草稿已存至本机':'草稿未保存'}</small>
+  <button className="pick-count" disabled={!chosen.length&&!groups[0].length} onClick={downloadMarkers}>
+    {chosen.length?'下载已选打点':'下载入选打点'}
+  </button>
   <button className="pick-count" onClick={()=>{filter(3);search('')}}>已选片 {chosen.length}</button>
-  <span className="pick-fps" role="status">{copied?(copied==='a'?'入点':'出点')+'已复制':'50 fps'}</span></header>
+  <span className="pick-fps" role="status">{copied?(copied==='a'?'入点':copied==='b'?'出点':'标题')+'已复制':'50 fps'}</span></header>
   <aside className="lfx-left">
    <div className="lfx-heading">选题库<span className="lfx-space"/><small>全片 {fmt(doc.duration)}</small></div>
    <div className="lfx-filter">{['AI 推荐','未入选','观点库','已选片'].map((t,i)=><button key={t} className={tab===i?'on':''} onClick={()=>{filter(i);search('');if(sets[i].length)choose(sets[i][0].k)}}>{t}<span>{sets[i].length}</span></button>)}</div>
    <label className="lfx-search"><Search/><input placeholder="搜索标题、观点或理由" value={q} onChange={e=>search(e.target.value)}/></label>
+   {tab===2&&<small className="pick-help">从原片提取的观点片段，未经最终筛选。可回看原话，手动加入选片。</small>}
+   {tab===1&&missing.length>0&&<button className="pick-count" disabled={scoring} onClick={scoreMissing}>{scoring?'AI 补评中，剩余 ':'AI 补评未打分的 '}{missing.length} 条</button>}
    <div className="lfx-list">{visible.map(x=>{
     const item=draft[x.k]||{},s=item.a??x.start,e=item.b??x.end;
     return <article key={x.k} className={key===x.k?'on':''}><button className="lfx-item" onClick={()=>choose(x.k)}>
-     <div><span className="lfx-grade">{x.grade||'观点'}</span>{x.kind||x.expiry||'节目观点'}{x.score!=null?<b>{x.score} 分</b>:x.k.startsWith('1-')?<small>未评分</small>:null}</div>
-     <strong>{name(x)}</strong><div><small>{fmt(s)} – {fmt(e)}</small>{lengthText(e-s)}</div></button>
+     <div><span className="lfx-grade">{x.grade||'观点'}</span>{x.kind||x.expiry||'节目观点'}{(x.score??item.score)!=null?<b>{item.score!=null?'补评 ':''}{x.score??item.score} 分</b>:x.k.startsWith('1-')?<small>未评分</small>:null}</div>
+     <strong>{display(x)}</strong><div><small>{fmt(s)} – {fmt(e)}</small>{lengthText(e-s)}</div></button>
      <button aria-label={item.yes?'移出选片':'加入选片'} aria-pressed={!!item.yes} onClick={()=>update(x.k,{yes:!item.yes})}>{item.yes?<CheckSquare/>:<Square/>}</button></article>
    })}{!visible.length&&<p>{tab===3?'勾选左侧选题卡片即可加入。':'没有匹配的选题'}</p>}</div>
   </aside>
   <section className="lfx-monitor">
-   <div className="lfx-heading"><strong>{name(row)}</strong><span className="lfx-space"/><button className="pick-count" onClick={()=>update(key,{yes:!edit.yes})}>{edit.yes?<Check/>:'＋'}{edit.yes?'已选':'加入选片'}</button></div>
+   <div className="lfx-heading"><strong>{display(row)}</strong><span className="lfx-space"/><button className="pick-count" onClick={()=>update(key,{yes:!edit.yes})}>{edit.yes?<Check/>:'＋'}{edit.yes?'已选':'加入选片'}</button></div>
    <div className="lfx-stage"><video ref={player} src={src} playsInline preload="metadata" onLoadedMetadata={()=>seek(a)} onPlay={()=>play(true)} onPause={()=>play(false)} onClick={()=>toggle()} onError={()=>fail('无法读取原始视频')}/>{error&&<small>{error}</small>}</div>
    <div className="lfx-controls"><div><select aria-label="播放速度" value={speed} onChange={e=>{setSpeed(+e.target.value);player.current.playbackRate=+e.target.value}}>{[.5,1,1.25,1.5,2].map(t=><option key={t} value={t}>{t}×</option>)}</select><small>{stamp(now)}</small></div>
     <button className="lfx-play" title="播放原片 · 空格" onClick={()=>toggle()}>{playing?<Pause/>:<Play/>}</button>
@@ -163,7 +204,18 @@ function Editor({id,review,doc,project,audio,src,onClose}){
   </section>
   <aside className="lfx-right"><div className="lfx-heading"><button className={!detail?'active':''} onClick={()=>info(false)}>原片逐字稿</button><button className={detail?'active':''} onClick={()=>info(true)}>选题分析</button></div>
    <div className="lfx-text" ref={list}>
-    {detail?<div className="lfx-info">{[['未入选原因',row.rejected],['观点摘要',row.summary||name(row)],['选题依据',row.reason],['复核意见',row.note],['初始打点',stamp(row.start)+' – '+stamp(row.end)]].map(([t,v])=>v?<div key={t}><small>{t}</small><p>{v}</p></div>:null)}</div>:<>
+    {detail?<div className="lfx-info">
+     <section className="pick-titles">
+      <div><strong>短视频标题推荐</strong><button disabled={pending[key]} onClick={suggest}>{pending[key]?'生成中…':edit.titles?'换一批':'生成 10 个标题'}</button></div>
+      {edit.title&&<button onClick={()=>update(key,{title:null})}>恢复原标题</button>}
+      {edit.titles&&(edit.titleStart!==a||edit.titleEnd!==b)&&<p>打点已调整，换一批可按新范围生成。</p>}
+      {edit.titles?.map(({style,title})=><article key={title}>
+       <div><small>{style}</small><button onClick={()=>copyTC(title,title)}>{copied===title?'已复制':'复制'}</button>
+        <button disabled={edit.title===title} onClick={()=>update(key,{title})}>{edit.title===title?'已采用':'采用'}</button></div>
+       <p>{title}</p>
+      </article>)}
+     </section>
+     {[['未入选原因',row.rejected],['观点摘要',row.summary||name(row)],['选题依据',row.reason],['复核意见',row.note],['初始打点',stamp(row.start)+' – '+stamp(row.end)]].map(([t,v])=>v?<div key={t}><small>{t}</small><p>{v}</p></div>:null)}</div>:<>
     <button className="more" disabled={!lo} onClick={earlier}>↑ 查看更早的 30 秒</button>
     {lines.map(l=><div key={l.i} className={'lfx-line '+(l.e>a&&l.s<b?'in-range ':'')+(l===current?'lfx-current':'')}>
     <button onClick={()=>seek(Math.max(lo,l.s))}><small>{l.who==null?'原声':'说话人 '+l.who}<time>{stamp(l.s)}</time></small><span>{l.text}</span></button>

@@ -38,3 +38,11 @@
 .pick-tools{overflow-x:auto}
 .pick-tools>*{flex-shrink:0}
 .lf-studio{z-index:10000}
+.pick-help{padding:6px 16px 10px;color:var(--dim);line-height:1.6}
+.pick-titles{margin-bottom:18px;border-bottom:1px solid var(--edge)}
+.pick-titles div{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.pick-titles div>:first-child{margin-right:auto}
+.pick-titles article{border-top:1px solid var(--edge);padding-top:10px}
+.pick-titles button{color:var(--mint);font-size:12px;padding:5px 0}
+.pick-titles button:disabled{color:var(--dim);cursor:default}
+.pick-titles p{overflow-wrap:anywhere;line-height:1.6}
