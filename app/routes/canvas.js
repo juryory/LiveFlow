@@ -78,6 +78,10 @@ function createCanvasRouter(options = {}) {
     res.status(201).json(await serialize(service.store.save(project)));
   }));
   router.get('/projects/:id', wrap(async (req, res) => res.json(await serialize(service.get(req.params.id)))));
+  router.post('/projects/:id/pick-assistant', wrap(async (req,res) => {
+    service.get(req.params.id);
+    res.json(await require('../canvas/pick-assistant').assist(req.body));
+  }));
   router.put('/projects/:id', wrap(async (req, res) => {
     const before = await serialize(service.get(req.params.id));
     return res.json(await serialize(service.update(req.params.id, {...req.body, artifactNames: before.assets})));

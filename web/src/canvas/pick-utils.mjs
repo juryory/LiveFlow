@@ -5,7 +5,7 @@ export function tc50(t){
 export function markerList(rows,draft){
  const entries=rows.map((row,i)=>{
   const change=draft[row.k]||{};
-  const title=row.title||row.topic||row.summary||'未命名观点';
+  const title=change.title||row.title||row.topic||row.summary||'未命名观点';
   return [((i+1)+'. '+title),tc50(change.a??row.start)+' → '+tc50(change.b??row.end),
     row.reason,row.note].filter(Boolean).join('\n');
  });
