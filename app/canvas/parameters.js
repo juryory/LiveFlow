@@ -38,6 +38,22 @@ function numeric(key, label, setting, fallback, min, max, step = 1, help) {
 }
 
 function parameterSchema(key) {
+  if (key === 'section_images') return [
+    {key:'engine', label:'出图方式', type:'select', default:'html', options:[
+      {value:'html',label:'HTML 出图'}, {value:'ai',label:'AI 生图'}
+    ], help:'HTML 每节调用文本模型并本地排版，文案格式错误时重试一次。AI 每节直接调用生图模型。均导出 1242 × 1656 PNG。'},
+    {...parameterSchema('llm').find(f => f.key === 'model'), key:'textModel', help:'默认沿用分段总结模型。'},
+    {...parameterSchema('generate_image')[0], key:'imageModel'},
+    {key:'concurrency',label:'并行出图数',type:'number',default:10,min:1,max:20,step:1,help:'同时处理的章节上限，按原文章节顺序编号。'},
+    {key:'copyPrompt',label:'HTML 文案提炼提示词',type:'textarea',maxLength:20000,default:require('./section-images').defaultCopyPrompt,
+      outputRules:require('./section-images').copyFormat,
+      help:'可修改内容侧重、语气和总结要求。系统自动附加章节原文与排版所需的 JSON 格式，字体和配色由模板控制。清空后恢复默认。'},
+    {key:'prompt',label:'AI 生图提示词',type:'textarea',maxLength:20000,default:require('./section-images').imagePrompt},
+    {key:'reuseArticle',label:'上游文章待更新时',type:'select',default:'no',options:[
+      {value:'no',label:'要求先更新文章'}, {value:'yes',label:'使用已有文章出图'}
+    ],help:'从此节点运行时可使用上次保留的文章，内容可能未反映近期修改。完整运行工作流仍会重新生成文章。'},
+    {key:'section',label:'仅生成第几节',type:'number',default:0,min:0,max:100,step:1,help:'0 表示全部，按原文二级标题顺序从 1 开始计数。'}
+  ];
   if(key.startsWith('cut_'))return require('./smart-cut').schema(key,()=>parameterSchema('llm'));
   if (key === 'html_layout') return [...parameterSchema('llm').filter(field=>field.key!=='outputFormat').map(field=>field.key==='modelTask'?{...field,default:'htmlArticle'}:field.key==='prompt'?{...field,default:promptPreview('html_article').defaultPrompt,placeholder:promptPreview('html_article').defaultPrompt}:field),
     {key:'useReference',label:'内置长图风格参考',type:'select',default:'yes',options:[{value:'yes',label:'沿用原版参考网页'},{value:'no',label:'不使用内置参考'}],help:'保留项目内置HTML参考网页的结构与CSS，与文章一起交给模型排版。'}];
@@ -156,6 +172,9 @@ function normalizeParameters(key, raw = {}) {
 }
 
 function parameterOverrides(key, parameters) {
+  if (key === 'section_images') return parameters.engine === 'ai'
+    ? {...modelOverrides('generate_image', parameters.imageModel), IMAGE_SIZE_COVER:'1152x1536'}
+    : modelOverrides('llm', parameters.textModel, 'summary');
   if (BATCH_AI.has(key)) parameters = {concurrency: modelDefaults.parallel, ...parameters};
   if (TEXT_AI.has(key) || ['llm','batch_llm','iterate_llm','refine_llm','vlm','html_layout'].includes(key)) parameters = {maxTokens: modelDefaults.output, ...parameters};
   const mappings = {

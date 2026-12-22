@@ -949,6 +949,66 @@
       ]
     },
     {
+      "key": "section_images",
+      "category": "image",
+      "label": "分段信息图",
+      "description": "按 Markdown 二级标题分段并去掉章节序号，每段生成一张红白财经信息图。",
+      "script": "section-images.js",
+      "billable": true,
+      "inputs": [
+        {
+          "id": "input",
+          "label": "Markdown 文章",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false
+        },
+        {
+          "id": "copyPrompt",
+          "label": "HTML 文案提示词",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false,
+          "optional": true
+        },
+        {
+          "id": "prompt",
+          "label": "AI 生图提示词",
+          "types": [
+            "document"
+          ],
+          "formats": [
+            "md",
+            "markdown",
+            "txt"
+          ],
+          "collection": false,
+          "optional": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "label": "分段图片集",
+          "type": "image",
+          "format": "png",
+          "collection": true
+        }
+      ]
+    },
+    {
       "key": "long_image",
       "category": "conversion",
       "label": "网页转长图",

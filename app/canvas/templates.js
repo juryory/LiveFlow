@@ -4,16 +4,16 @@ const {promptPreview} = require('./parameters');
 
 const templates = [{
   key: 'live_universal', label: '直播工作流 · 基础节点版',
-  description: '一次识别，同步生成总结、两篇文章和智能选片清单，长图可选。',
-  scriptCount: 17, optionalLongImage: true, optionalLongImageNodeCount: 3, defaultLongImage: require('../../config/runtime').runtime().local
+  description: '一次识别，同步生成总结、两篇文章、分段信息图和智能选片清单，长图可选。',
+  scriptCount: 20, optionalLongImage: true, optionalLongImageNodeCount: 3, defaultLongImage: require('../../config/runtime').runtime().local
 }, {
   key: 'live_llm', label: '直播工作流 · 通用 LLM',
   description: '通用 LLM 与批量节点预接直播链路；提示词、附件和模型可逐节点调整，按原序合并多段结果。',
-  scriptCount: 20, optionalLongImage: true
+  scriptCount: 23, optionalLongImage: true
 }, {
   key: 'live', label: '直播工作流',
   description: '沿用原版直播处理链路，生成字幕、文字稿、总结、文章、配图、时间轴与短视频打点。',
-  scriptCount: 18, optionalLongImage: true
+  scriptCount: 21, optionalLongImage: true
 }, {
   key:"live_cut", label:"直播智能拆条", description:"口播识别、选题审核、精剪和分层 PR 导出", scriptCount:5
 }];
@@ -25,6 +25,22 @@ function normalizeTemplateOptions(options = {}) {
     fail('直播模板选项无效');
   }
   return {includeLongImage: options.includeLongImage === true};
+}
+
+function withSectionPrompts(graph) {
+  const target = graph.nodes.find(n => n.id === 'live-section-images');
+  const {imagePrompt,defaultCopyPrompt} = require('./section-images');
+  const {x,y} = target.position;
+  target.position = {x:x+420,y};
+  for (const [key,label,text,offset] of [
+    ['copyPrompt','分段信息图 · HTML 文案提示词',defaultCopyPrompt,0],
+    ['prompt','分段信息图 · AI 生图提示词',imagePrompt,400]
+  ]) {
+    const id = 'live-section-'+key;
+    graph.nodes.push({id,kind:'script',position:{x,y:y+offset},data:{scriptKey:'text_input',label,parameters:{text,outputFormat:'md'}}});
+    graph.edges.push({id:id+'-images',source:id,target:target.id,sourceHandle:'output',targetHandle:key});
+  }
+  return graph;
 }
 
 function buildTemplateGraph(key, options = {}, sourceAsset = null) {
@@ -39,7 +55,7 @@ function buildTemplateGraph(key, options = {}, sourceAsset = null) {
   }
   if (key === 'live_universal') {
     const normalized=normalizeTemplateOptions(options);
-    return require('./universal-template').buildUniversalLiveGraph({...normalized,includeLongImage:options.includeLongImage ?? templates.find(t=>t.key===key).defaultLongImage},sourceAsset);
+    return withSectionPrompts(require('./universal-template').buildUniversalLiveGraph({...normalized,includeLongImage:options.includeLongImage ?? templates.find(t=>t.key===key).defaultLongImage},sourceAsset));
   }
   if (key === 'live_llm') return buildLlmLiveGraph(options, sourceAsset);
   if (key !== 'live') fail('工作流模板不存在');
@@ -65,6 +81,8 @@ function buildTemplateGraph(key, options = {}, sourceAsset = null) {
   add('live-article-html', 'render_html', 2490, 340, '公众号文章 1 · 网页');
   add('live-article2', 'article2', 2140, 680);
   add('live-article2-html', 'render_html', 2490, 680, '公众号文章 2 · 网页');
+  add('live-section-images', 'section_images', 2840, 680);
+  connect('live-article2','live-section-images');
   add('live-cover', 'cover', 2490, 1020);
   add('live-image-article', 'image_article', 2140, 1360);
   add('live-image-cover', 'image_cover', 2490, 1360);
@@ -95,7 +113,7 @@ function buildTemplateGraph(key, options = {}, sourceAsset = null) {
     connect('live-html-article', 'live-long-image');
   }
   connect('live-transcode', 'live-denoise');
-  return {nodes, edges};
+  return withSectionPrompts({nodes, edges});
 }
 
 function buildLlmLiveGraph(options = {}, sourceAsset = null) {
@@ -134,6 +152,8 @@ function buildLlmLiveGraph(options = {}, sourceAsset = null) {
   add('live-image-article', 'llm', 6, 6, '生图文章 · LLM', llmParameters('image_article', 'imageArticle'));
   add('live-article-html', 'render_html', 7, 3, '公众号文章 1 · 网页');
   add('live-article2-html', 'render_html', 7, 4, '公众号文章 2 · 网页');
+  add('live-section-images', 'section_images', 8, 4);
+  connect('live-article2','live-section-images');
   add('live-cover', 'cover', 7, 5);
   add('live-image-cover', 'image_cover', 7, 6);
   if (includeLongImage) {
@@ -149,7 +169,7 @@ function buildLlmLiveGraph(options = {}, sourceAsset = null) {
     ['article', 'article-html'], ['article2', 'article2-html'], ['article2', 'cover'], ['image-article', 'image-cover']
   ]) connect(`live-${source}`, `live-${target}`);
   if (includeLongImage) {connect('live-article2', 'live-html-article');connect('live-html-article', 'live-long-image');}
-  return {nodes, edges};
+  return withSectionPrompts({nodes, edges});
 }
 
 module.exports = {templates, normalizeTemplateOptions, buildTemplateGraph};

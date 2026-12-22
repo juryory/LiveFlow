@@ -11,3 +11,8 @@
 .parameter-empty{display:flex;align-items:flex-start;gap:9px;color:var(--muted);font-size:11px;line-height:1.8}
 .parameter-empty p{margin:0}
 .parameter-edit-template { align-self: flex-start; color: var(--accent); font-size: 10px; text-align: left; padding: 4px 0; }
+
+.output-rules{margin:0 0 18px;padding:10px;border:1px solid var(--line);border-radius:6px;font-size:12px;line-height:1.7;color:var(--ink)}
+.output-rules summary{cursor:pointer;font-weight:600}
+.output-rules p{color:var(--muted)}
+.output-rules pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}

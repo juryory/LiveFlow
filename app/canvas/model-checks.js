@@ -65,7 +65,7 @@ function preflight(service,project,options){
     fresh.add(id);
     const {scriptKey:k,parameters:p={}}=n.data;
     const legacy={summary_parts:'summary',article:'article',article2:'article2',image_article:'imageArticle',cover:'cover',image_cover:'cover',timeline:'timeline',clips:'clips',html_article:'htmlArticle'};
-    const task=legacy[k]||require('./cut-stages').tasks[k]||(k==='cut_pick'&&p.mode!=='local'?'smartCut':k==='generate_image'?'cover':
+    const task=k==='section_images'?(p.engine==='ai'?'cover':'summary'):legacy[k]||require('./cut-stages').tasks[k]||(k==='cut_pick'&&p.mode!=='local'?'smartCut':k==='generate_image'?'cover':
       ['llm','batch_llm','iterate_llm','refine_llm','vlm','html_layout'].includes(k)?(k==='html_layout'?'htmlArticle':'summary'):null);
     if(!task)continue;
     let issue;

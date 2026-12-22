@@ -79,8 +79,8 @@ test('universal live shares one ASR with parallel article and continuous selecti
   const graph=normalizeGraph(buildTemplateGraph('live_universal',{includeLongImage:false},source),[source]);
   const scripts=graph.nodes.filter(n=>n.kind==='script');
   assert.equal(templates[0].key,'live_universal');
-  assert.equal(templates[0].scriptCount,17);
-  assert.equal(scripts.length,17);
+  assert.equal(templates[0].scriptCount,20);
+  assert.equal(scripts.length,20);
   assert.ok(scripts.every(n=>!definitions.get(n.data.scriptKey).legacy));
   assert.equal(scripts.filter(n=>n.data.scriptKey==='asr').length,1);
   const get=id=>scripts.find(n=>n.id==='live-'+id);
@@ -93,12 +93,12 @@ test('universal live shares one ASR with parallel article and continuous selecti
   assert.equal(get('summary').data.parameters.concurrency,20);
   assert.equal(get('summary').data.parameters.mode,'independent');
   const plan=executionPlan(graph);
-  assert.equal(plan.length,18);
+  assert.equal(plan.length,21);
   for(const e of graph.edges)assert.ok(plan.indexOf(e.source)<plan.indexOf(e.target));
   assert.ok(!graph.edges.some(e=>e.source==='live-board'));
   assert.throws(()=>executionPlan(normalizeGraph(buildTemplateGraph('live_universal'),[])),/缺少输入素材/);
   const long=normalizeGraph(buildTemplateGraph('live_universal',{includeLongImage:true},source),[source]);
-  assert.equal(long.nodes.length,21);
+  assert.equal(long.nodes.length,24);
   assert.equal(long.nodes.find(n=>n.id==='live-html-article').data.scriptKey,'html_layout');
 }));
 

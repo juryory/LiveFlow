@@ -221,6 +221,10 @@ async function executeConfiguredScript({ key, input, inputs, attachments, workDi
     case 'html_article':
       await require('../../script/16_gen_html_article').generateHtmlArticle(input.path, outputPath, taskId);
       break;
+    case 'section_images': {
+      const itemCount = await require('./section-images').generate({input, inputs, outputPath, parameters, taskId});
+      return {...validateOutput(definition, outputRoot, outputPath, output), itemCount};
+    }
     case 'long_image':
       await require('../../script/17_render_long_image').renderHtmlToImage(isolatedHtml(input.path, outputRoot), outputPath, taskId);
       break;
