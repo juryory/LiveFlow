@@ -21,3 +21,15 @@ button.files-row[aria-pressed=true] {box-shadow:inset 3px 0 var(--accent)}
  .files-row span:nth-child(3),.files-row span:nth-child(4) {display:none}
  .files-controls {padding:12px}
 }
+
+.folder-list-row {display:grid;grid-template-columns:minmax(0,1fr) 88px;align-items:center;border-bottom:1px solid var(--line)}
+.folder-list-row .files-row {border-bottom:0}
+.folder-list-head {padding-right:112px}
+.folder-list-row:hover {background:var(--soft)}
+.folder-list-remove {display:inline-flex;align-items:center;justify-content:center;gap:5px;justify-self:start;height:31px;padding:0 10px;border-radius:7px;font-size:12px;color:var(--muted)}
+.folder-list-remove:hover:not(:disabled),.folder-list-remove:focus-visible {color:#d64043;background:color-mix(in srgb,#ed5555 10%,var(--card))}
+@container (max-width:720px){
+ .folder-list-row {grid-template-columns:minmax(0,1fr) 46px}
+ .folder-list-head {padding-right:60px}
+ .folder-list-remove span {display:none}
+}

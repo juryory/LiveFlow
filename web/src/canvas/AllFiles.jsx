@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {ArrowLeft, ChevronRight, FileText, FolderOpen, RefreshCw, Search} from 'lucide-react';
+import {Trash2, ArrowLeft, ChevronRight, FileText, FolderOpen, RefreshCw, Search} from 'lucide-react';
 import {request, projectPath, unwrapProject} from './api';
 import {formatSize, mediaLabels} from './graph';
 import {mediaIcons} from './CanvasNodes';
@@ -79,6 +79,11 @@ export default function AllFiles({project, activeProject, onChoose, inspectedAss
     }).sort((a,b)=>b.folder.at-a.folder.at);
   },[projects,filter,type,query]);
 
+  const deleteFromList = (owner,folder) => {
+    if (actions.busy || !onChoose(owner.id)) return;
+    const shared = new Set(owner.folders.filter(item => item.id !== folder.id).flatMap(item => item.assetIds));
+    actions.onDeleteFolder({...folder,sharedCount:folder.assetIds.filter(id=>shared.has(id)).length},owner);
+  };
   const back = () => {if(onChoose(null)) setOpened(null);};
   if (opened) return <div className="all-files">
     <div className="files-controls">
@@ -108,15 +113,21 @@ export default function AllFiles({project, activeProject, onChoose, inspectedAss
     </div>
     {error && <p role="alert">{error}</p>}
     {!flat ? <div className="files-list">
-      <div className="files-row files-head"><span>素材文件夹 · 首次上传时间及文件名</span><span>所属工作流</span><span>文件数</span><span>最近新增</span></div>
-      {folders.map(({owner,folder})=><button className="files-row" key={owner.id+':'+folder.id}
-        onClick={()=>{if(onChoose(owner.id)) setOpened({owner:owner.id,id:folder.id});}}>
+      <div className="files-row files-head folder-list-head"><span>素材文件夹 · 首次上传时间及文件名</span><span>所属工作流</span><span>文件数</span><span>最近新增</span></div>
+      {folders.map(({owner,folder})=><div className="folder-list-row" key={owner.id+':'+folder.id}>
+        <button className="files-row"
+          onClick={()=>{if(onChoose(owner.id)) setOpened({owner:owner.id,id:folder.id});}}>
         <span title={folder.name}><FolderOpen size={18} color="var(--accent)"/><strong>{folder.name}</strong></span>
         <span title={owner.name}>{owner.name}</span>
         <span>{folder.assetIds.length} 份{folder.historyCount>0 && ' · 历史 '+folder.historyCount}</span>
         <span>{folder.at ? new Date(folder.at).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'}) : '—'}</span>
         <ChevronRight size={15}/>
-      </button>)}
+        </button>
+        <button type="button" className="folder-list-remove" aria-label={`删除文件夹 ${folder.name}`} title="删除文件夹"
+          disabled={actions.busy || !folder.assetIds.length} onClick={()=>deleteFromList(owner,folder)}>
+          <Trash2 size={15}/><span>删除</span>
+        </button>
+      </div>)}
       {!folders.length && !error && <p>{!projects?'正在加载文件夹…':filter||query||type?'没有匹配的素材文件夹':'暂无素材文件夹，可在平铺文件中查看独立参考文件。'}</p>}
     </div> : <div className="files-list">
       <div className="files-row files-head"><span>文件名</span><span>所属工作流</span><span>大小</span><span>更新时间</span></div>
