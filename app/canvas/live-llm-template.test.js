@@ -22,11 +22,11 @@ function fixture(t) {
     execute: async () => {assert.fail('template construction cannot execute any scripts');}})};
 }
 
-test('generic live template preserves all branches with 20 processing nodes and explicit model tasks', () => {
+test('generic live template preserves all branches with 23 processing nodes and explicit model tasks', () => {
   const source = {id: 'source', name: '直播.mp4', type: 'video', format: 'mp4', collection: false};
   const graph = normalizeGraph(buildTemplateGraph('live_llm', {}, source), [source]);
-  assert.equal(templates.find(template=>template.key==='live_llm').scriptCount, 20);
-  assert.equal(graph.nodes.filter(node => node.kind === 'script').length, 20);assert.equal(graph.nodes.length, 21);assert.equal(graph.edges.length, 20);
+  assert.equal(templates.find(template=>template.key==='live_llm').scriptCount, 23);
+  assert.equal(graph.nodes.filter(node => node.kind === 'script').length, 23);assert.equal(graph.nodes.length, 24);assert.equal(graph.edges.length, 23);
   const expected = {
     'live-summary': ['batch_llm', 'summary_parts', 'summary'],
     'live-timeline-parts': ['batch_llm', 'timeline', 'timeline'],
@@ -69,13 +69,13 @@ test('generic template preserves summary, timeline and clips formatting and abso
 test('optional long image keeps the HTML reference adapter and adds precisely two nodes', () => {
   const source = {id: 'source', name: '直播.mp4', type: 'video', format: 'mp4', collection: false};
   const graph = normalizeGraph(buildTemplateGraph('live_llm', {includeLongImage: true}, source), [source]);
-  assert.equal(graph.nodes.length, 23);assert.equal(graph.nodes.filter(node => node.kind === 'script').length, 22);
+  assert.equal(graph.nodes.length, 26);assert.equal(graph.nodes.filter(node => node.kind === 'script').length, 25);
   assert.equal(graph.nodes.find(node => node.id === 'live-html-article').data.scriptKey, 'html_article');
   assert.equal(graph.nodes.find(node => node.id === 'live-long-image').data.scriptKey, 'long_image');
   assert.equal(graph.edges.find(edge => edge.target === 'live-html-article').source, 'live-article2');
   assert.equal(graph.edges.find(edge => edge.target === 'live-long-image').source, 'live-html-article');
-  assert.equal(executionPlan(graph).length, 23);
-  assert.equal(buildTemplateGraph('live').nodes.length, 18, 'legacy template remains unchanged');
+  assert.equal(executionPlan(graph).length, 26);
+  assert.equal(buildTemplateGraph('live').nodes.length, 21, 'legacy template includes section images');
 });
 
 test('creating a generic workflow hard-links only its original media and starts with no results or execution', t => {
@@ -92,10 +92,10 @@ test('creating a generic workflow hard-links only its original media and starts 
   assert.equal(created.assets.length, 1);assert.notEqual(created.assets[0].id, source.id);
   const linked = f.service.resolvePath(created.id, created.assets[0].relativePath);
   assert.equal(fs.statSync(linked).ino, fs.statSync(file).ino);assert.ok(fs.statSync(linked).nlink >= 2);
-  assert.deepEqual(created.runtime, {});assert.equal(created.run, null);assert.equal(created.graph.nodes.length, 21);
+  assert.deepEqual(created.runtime, {});assert.equal(created.run, null);assert.equal(created.graph.nodes.length, 24);
   assert.deepEqual(f.service.get(original.id), before);
   const unbound = f.service.createProject({templateKey: 'live_llm'});
-  assert.equal(unbound.graph.nodes.length, 20);assert.deepEqual(unbound.assets, []);
+  assert.equal(unbound.graph.nodes.length, 23);assert.deepEqual(unbound.assets, []);
   assert.throws(() => f.service.run(unbound.id), /缺少输入素材/);
 });
 

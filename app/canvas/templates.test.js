@@ -31,10 +31,10 @@ function fixture(t) {
 
 test('live template preserves the original branches and all 18 default processing nodes', () => {
   const graph = buildTemplateGraph('live');
-  assert.equal(templates.find(template => template.key === 'live').scriptCount, 18);
-  assert.equal(graph.nodes.length, 18);
-  assert.equal(graph.nodes.filter(node => node.kind === 'script').length, 18);
-  const parents = new Map(graph.edges.map(edge => [edge.target, edge.source]));
+  assert.equal(templates.find(template => template.key === 'live').scriptCount, 21);
+  assert.equal(graph.nodes.length, 21);
+  assert.equal(graph.nodes.filter(node => node.kind === 'script').length, 21);
+  const parents = new Map(graph.edges.filter(e=>e.targetHandle==='input').map(edge => [edge.target, edge.source]));
   for (const [child, parent] of [
     ['asr', 'transcode'], ['denoise', 'transcode'], ['short-subtitle', 'asr'], ['split', 'asr'],
     ['merge-srt', 'split'], ['full-transcript', 'split'], ['summary', 'split'], ['summary-merge', 'summary'],
@@ -44,19 +44,19 @@ test('live template preserves the original branches and all 18 default processin
   ]) assert.equal(parents.get(`live-${child}`), `live-${parent}`, `${child} must consume ${parent}`);
   assert.ok(!graph.nodes.some(node => ['html_article', 'long_image'].includes(node.data.scriptKey)));
   assert.deepEqual(graph.nodes.find(node => node.data.scriptKey === 'short_subtitle').data.parameters, {maxChars: 16});
-  assert.ok(graph.nodes.filter(node => node.data.scriptKey !== 'short_subtitle').every(node => Object.keys(node.data.parameters).length === 0));
+  assert.ok(graph.nodes.filter(node => !['text_input','short_subtitle'].includes(node.data.scriptKey)).every(node => Object.keys(node.data.parameters).length === 0));
   assert.deepEqual(normalizeGraph(graph, []), graph);
 });
 
 test('optional long-image branch adds exactly two nodes and the fully connected graph has a valid execution plan', () => {
   const source = {id: 'input', name: '直播.mp4', type: 'video', format: 'mp4', collection: false};
   const graph = normalizeGraph(buildTemplateGraph('live', {includeLongImage: true}, source), [source]);
-  assert.equal(graph.nodes.filter(node => node.kind === 'script').length, 20);
+  assert.equal(graph.nodes.filter(node => node.kind === 'script').length, 23);
   assert.equal(graph.nodes.filter(node => node.kind === 'media').length, 1);
   assert.equal(graph.edges.find(edge => edge.target === 'live-html-article').source, 'live-article2');
   assert.equal(graph.edges.find(edge => edge.target === 'live-long-image').source, 'live-html-article');
   const plan = executionPlan(graph);
-  assert.equal(plan.length, 21);
+  assert.equal(plan.length, 24);
   for (const edge of graph.edges) assert.ok(plan.indexOf(edge.source) < plan.indexOf(edge.target));
   assert.ok(graph.nodes.every((node, index) => graph.nodes.every((other, otherIndex) => otherIndex === index
     || Math.abs(node.position.x - other.position.x) >= 350 || Math.abs(node.position.y - other.position.y) >= 340)));
@@ -108,7 +108,7 @@ test('reusing media creates a new independent asset hard link and never copies p
   assert.equal(fs.statSync(linkedPath).ino, fs.statSync(sourcePath).ino);
   assert.ok(fs.statSync(linkedPath).nlink >= 2);
   assert.equal(project.graph.nodes.find(node => node.kind === 'media').data.assetId, asset.id);
-  assert.equal(executionPlan(project.graph).length, 21);
+  assert.equal(executionPlan(project.graph).length, 24);
   assert.deepEqual(f.service.get(project.id).template, {key: 'live', includeLongImage: true});
   assert.deepEqual(f.service.get(f.sourceProject.id), original, 'source project metadata remains unchanged');
 });
@@ -202,7 +202,7 @@ test('catalog and project HTTP routes expose templates and preserve blank projec
   response = await post({...f.options(source), templateOptions: {includeLongImage: true}});
   assert.equal(response.status, 201);
   const created = await response.json();
-  assert.equal(created.graph.nodes.length, 21);
+  assert.equal(created.graph.nodes.length, 24);
   assert.deepEqual(created.template, {key: 'live', includeLongImage: true});
   response = await post({templateKey: 'bad'});
   assert.equal(response.status, 400);

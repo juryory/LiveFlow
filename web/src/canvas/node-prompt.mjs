@@ -3,7 +3,7 @@ import {outputsForPort} from './graph.js';
 export function nodePrompt(script, parameters = {}, attachments = [], connectedPrompt = null) {
   const info = script?.promptPreview;
   const textInput = script?.key === 'text_input';
-  const fieldKey = textInput ? 'text' : 'prompt';
+  const fieldKey = textInput ? 'text' : script?.key === 'section_images' && parameters.engine !== 'ai' ? 'copyPrompt' : 'prompt';
   const promptField = script?.parameters?.find(field => field.key === fieldKey);
   if (!info && !promptField) return null;
   const override = typeof parameters[fieldKey] === 'string' ? parameters[fieldKey].trim() : '';
@@ -19,7 +19,8 @@ export function nodePrompt(script, parameters = {}, attachments = [], connectedP
 }
 
 export function nodePromptInput(node, graph, project, catalog) {
-  const edge = graph.edges.find(edge => edge.target === node.id && edge.targetHandle === 'prompt');
+  const port = node.data.scriptKey === 'section_images' && node.data.parameters?.engine !== 'ai' ? 'copyPrompt' : 'prompt';
+  const edge = graph.edges.find(edge => edge.target === node.id && edge.targetHandle === port);
   if (!edge) return null;
   const source = graph.nodes.find(candidate => candidate.id === edge.source);
   const names = outputsForPort(source, project, catalog, edge.sourceHandle || 'output').map(asset => asset.name);

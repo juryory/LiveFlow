@@ -1,0 +1,29 @@
+*{box-sizing:border-box}
+body{margin:0}
+article{width:621px;height:828px;background:white;color:#9B0303;padding:34px 42px;position:relative;font:500 20px/1.5 "Source Han Sans SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+header,section,aside,.pair{display:flex;align-items:center;justify-content:space-between}
+header{font-weight:700;font-size:16px;line-height:1.25;letter-spacing:2px;border-bottom:2px solid;padding-bottom:14px}
+header b:before{content:"";display:inline-block;width:29px;height:14px;margin-right:10px;transform:skew(-22deg);background:repeating-linear-gradient(90deg,currentColor 0 7px,transparent 7px 10px)}
+h1{font-size:55px;font-weight:900;line-height:1.15;margin:25px 0 6px;letter-spacing:-2px}
+h2{font-size:26px;margin:0 0 25px}
+footer{position:absolute;bottom:35px;width:537px;background:#9B0303;color:white;text-align:center;line-height:76px;font-size:25px;font-weight:700}
+section{border-top:1px solid;height:78px}
+section b{font-size:23px}
+section span{font-size:19px}
+aside{height:208px;margin-bottom:23px}
+strong{font-weight:700;font-size:94px;line-height:1;letter-spacing:-5px}
+small{font-size:16px}
+svg{display:block}
+main{position:relative;height:287px;margin:25px 0 15px}
+main div{position:absolute;width:100%;display:flex;align-items:center;gap:16px;font-weight:bold}
+main b{font-weight:700;font-size:42px;line-height:1.1}
+main i{flex:1;border-top:2px dashed}
+main i:before{content:"";display:block;background:#9B0303;width:12px;height:12px;border-radius:50%;margin-top:-7px}
+main div:first-child i,main div:nth-child(3) i{border-top-style:solid}
+.row{height:156px;border-top:1px solid;display:flex;align-items:center;gap:28px}
+.row b{font-size:27px;display:block;margin-bottom:7px}
+.pair{height:177px;border:2px solid;margin:32px 0 17px}
+.pair div{width:50%;text-align:center}
+.pair div+div{border-left:2px solid}
+.pair b{font-weight:700;font-size:65px;line-height:1.15}
+.pair em{font-weight:700;font-size:17px;font-style:normal}

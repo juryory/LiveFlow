@@ -443,11 +443,19 @@ class CanvasService {
       return {...asset, path: file};
     });
   }
+  usableInputResult(project, edge, result) {
+    if (result?.status === 'completed') return true;
+    if (result?.status !== 'stale' || !result.completedAt || outputHandle(edge) !== 'output') return false;
+    const target = project.graph.nodes.find(n => n.id === edge.target);
+    return target?.data.scriptKey === 'section_images' && target.data.parameters?.reuseArticle === 'yes'
+      && result.outputs?.some(a => a.producerNodeId === edge.source && (a.outputPort || 'output') === 'output'
+        && a.type === 'document' && !a.collection && ['md','markdown','txt'].includes(a.format));
+  }
   edgeAsset(project, edge) {
     const source = project.graph.nodes.find(node => node.id === edge.source);
     if (source?.kind === 'media') return project.assets.find(asset => asset.id === source.data.assetId);
     const runtime = source && project.runtime[source.id];
-    if (runtime?.status !== 'completed') return undefined;
+    if (!this.usableInputResult(project, edge, runtime)) return undefined;
     const output = runtime.outputs?.find(asset => (asset.outputPort || 'output') === outputHandle(edge));
     if (!output) return undefined;
     const registered = project.assets.find(asset => asset.id === output.id);
@@ -506,9 +514,12 @@ class CanvasService {
         let asset;
         if (source.kind === 'media') asset = project.assets.find(item => item.id === source.data.assetId);
         else {
-          const sourceLabel = definitions.get(source.data.scriptKey).label;
+          const sourceLabel = source.data.label || definitions.get(source.data.scriptKey).label;
           const result = project.runtime[source.id];
-          if (result?.status !== 'completed' || !result.outputs?.length) {
+          if (!this.usableInputResult(project, edge, result) || !result.outputs?.length) {
+            if (node.data.scriptKey === 'section_images' && result?.status === 'stale' && result.completedAt && result.outputs?.length && node.data.parameters?.reuseArticle !== 'yes') {
+              fail('「'+sourceLabel+'」待更新。可在分段信息图参数中选择「使用已有文章出图」，或先更新文章。');
+            }
             fail(`「${label}」的上游「${sourceLabel}」尚无有效成果，请先运行上游节点`);
           }
           const output = result.outputs.find(output => (output.outputPort || 'output') === outputHandle(edge));

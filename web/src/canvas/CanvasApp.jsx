@@ -33,7 +33,7 @@ const defaultCategories = [
 ];
 const legacyCategories = {
   transcode: 'audio_video', denoise: 'audio_video', asr: 'audio_video',
-  cover: 'image', image_cover: 'image', generate_image: 'image', render_long_image: 'image',
+  section_images: 'image', cover: 'image', image_cover: 'image', generate_image: 'image', render_long_image: 'image',
   split_srt: 'conversion', merge_srt: 'conversion', full_transcript: 'conversion',
   summary_merge: 'conversion', render_html: 'conversion', short_subtitle: 'conversion',
 };
@@ -523,18 +523,18 @@ export default function CanvasApp() {
   const isLiveWorkflow = ['live_universal', 'live', 'live_llm'].includes(project?.template?.key);
   const liveBranches = hasBoard ? [
     {label:'音频与字幕',includeMedia:true,ids:['live-source','live-transcode','live-asr']},
-    {label:'总结与文章',ids:['live-split','live-prompt-summary','live-summary','live-summary-merge','live-summary-item','live-prompt-article','live-article','live-prompt-article2','live-article2']},
+    {label:'总结与文章',ids:['live-split','live-prompt-summary','live-summary','live-summary-merge','live-summary-item','live-prompt-article','live-article','live-prompt-article2','live-article2','live-section-copyPrompt','live-section-prompt','live-section-images']},
     {label:'智能选片',ids:graph.nodes.filter(n=>n.data.scriptKey?.startsWith('cut_')||n.id==='live-prompt-scan').map(n=>n.id)},
     ...(graph.nodes.some(n=>n.id==='live-html-article')?[{label:'HTML 长图',ids:['live-article2','live-prompt-html','live-html-article','live-long-image']}]:[])
   ] : isLlmLiveWorkflow ? [
     {label: '音频与字幕', includeMedia: true, ids: ['live-source', 'live-transcode', 'live-asr', 'live-short-subtitle', 'live-split', 'live-denoise', 'live-full-transcript']},
     {label: isUniversalLiveWorkflow ? '集合遍历与合并' : '分段并行与合并', ids: ['live-merge-srt', 'live-summary', 'live-summary-merge', 'live-summary-item', 'live-prompt-summary', 'live-timeline-parts', 'live-timeline', 'live-timeline-item', 'live-prompt-timeline', 'live-clips-parts', 'live-clips', 'live-clips-item', 'live-prompt-clips']},
-    {label: '文章与配图', ids: ['live-article', 'live-article2', 'live-image-article', 'live-article-html', 'live-article2-html', 'live-cover', 'live-image-cover', 'live-prompt-article', 'live-prompt-article2', 'live-prompt-image']},
+    {label: '文章与配图', ids: ['live-article', 'live-article2', 'live-section-copyPrompt','live-section-prompt','live-section-images', 'live-image-article', 'live-article-html', 'live-article2-html', 'live-cover', 'live-image-cover', 'live-prompt-article', 'live-prompt-article2', 'live-prompt-image']},
     ...(isUniversalLiveWorkflow ? [{label:'HTML 长图',ids:['live-article2','live-prompt-html','live-html-article','live-long-image']}] : [])
   ] : [
     {label: '音频与字幕', keys: ['source', 'transcode', 'asr', 'split_srt', 'short_subtitle', 'denoise']},
     {label: '总结与打点', keys: ['full_transcript', 'merge_srt', 'summary_parts', 'summary_merge', 'timeline', 'clips']},
-    {label: '文章与配图', keys: ['article', 'article2', 'image_article', 'render_html', 'cover', 'image_cover', 'html_article', 'long_image']}
+    {label: '文章与配图', keys: ['article', 'article2', 'section_images', 'image_article', 'render_html', 'cover', 'image_cover', 'html_article', 'long_image']}
   ];
   const liveInputMissing = isLiveWorkflow && graph.nodes.some(node => node.data.scriptKey === 'transcode' && !graph.edges.some(edge => edge.target === node.id));
   const openProjectAction = action => {
@@ -758,7 +758,7 @@ export default function CanvasApp() {
       <label>项目名称<input autoFocus required disabled={busy} maxLength={100} value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="例如：11月财经直播" /></label>
       {liveTemplates.length > 0 && <label>起始模板<select value={projectTemplate} disabled={busy} onChange={event => {const template = event.target.value; setProjectTemplate(template);setTemplateSourceId(''); setTemplateLongImage(Boolean(liveTemplates.find(item=>item.key===template)?.defaultLongImage)); if (!projectName.trim() || Object.values(liveTemplateNames).includes(projectName)) setProjectName(liveTemplateNames[template] || '');}}><option value="blank">空白画布</option>{liveTemplates.map(template => <option key={template.key} value={template.key}>{liveTemplateNames[template.key] || template.name}</option>)}</select></label>}
       {liveTemplateSelected && <>
-        {projectTemplate==='live_cut'?<div className="project-template-summary"><strong>口播识别 → 智能选题 → 审核 → 精剪 → MP4 与 PR</strong><p>围炉财经横置机位 · 1920×1080 / 50 fps / 48 kHz 双声道。默认将逐句文本发送给所选 AI 模型，也可在「智能选题」中选择本地试剪。</p></div>:<div className="project-template-summary"><strong>{projectTemplate === 'live_universal' ? '直播原片 → 语音识别 → 图文与智能选片并行' : projectTemplate === 'live_llm' ? '录播素材 → 字幕分段 → 批量 LLM → 按序合并 → 图文产出' : '录播素材 → 音频字幕 → 内容提炼 → 图文产出'}</strong><p>预接 {(selectedLiveTemplate?.scriptCount ?? (projectTemplate === 'live_universal' ? 17 : projectTemplate === 'live_llm' ? 20 : 18)) + (templateLongImage ? selectedLiveTemplate?.optionalLongImageNodeCount ?? 2 : 0)} 个处理节点。{projectTemplate === 'live_universal' ? '默认腾讯云识别并区分说话人。一支生成总结和两篇文章，另一支提取观点、海选、评审并复核首尾。选片台提供 50 fps 时间码，无需人工确认即可完成工作流。' : projectTemplate === 'live_llm' ? '通过通用 LLM、批量 LLM 和按序合并生成总结、文章、时间轴与短视频打点，提示词、附件和模型可逐节点调整。' : '包含两种公众号文章、生图文章、配图、时间轴和短视频打点。模型与提示词沿用系统设置。'}</p></div>}
+        {projectTemplate==='live_cut'?<div className="project-template-summary"><strong>口播识别 → 智能选题 → 审核 → 精剪 → MP4 与 PR</strong><p>围炉财经横置机位 · 1920×1080 / 50 fps / 48 kHz 双声道。默认将逐句文本发送给所选 AI 模型，也可在「智能选题」中选择本地试剪。</p></div>:<div className="project-template-summary"><strong>{projectTemplate === 'live_universal' ? '直播原片 → 语音识别 → 图文与智能选片并行' : projectTemplate === 'live_llm' ? '录播素材 → 字幕分段 → 批量 LLM → 按序合并 → 图文产出' : '录播素材 → 音频字幕 → 内容提炼 → 图文产出'}</strong><p>预接 {(selectedLiveTemplate?.scriptCount ?? (projectTemplate === 'live_universal' ? 20 : projectTemplate === 'live_llm' ? 23 : 21)) + (templateLongImage ? selectedLiveTemplate?.optionalLongImageNodeCount ?? 2 : 0)} 个处理节点。公众号文章 2 按二级标题生成信息图，默认每节调用文本模型。{projectTemplate === 'live_universal' ? '默认腾讯云识别并区分说话人。一支生成总结和两篇文章，另一支提取观点、海选、评审并复核首尾。选片台提供 50 fps 时间码，无需人工确认即可完成工作流。' : projectTemplate === 'live_llm' ? '通过通用 LLM、批量 LLM 和按序合并生成总结、文章、时间轴与短视频打点，提示词、附件和模型可逐节点调整。' : '包含两种公众号文章、生图文章、配图、时间轴和短视频打点。模型与提示词沿用系统设置。'}</p></div>}
         <label>直播素材<select value={templateSourceId} disabled={busy} onChange={event => setTemplateSourceId(event.target.value)}><option value="">稍后导入素材</option>{liveSources.map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {formatSize(asset.size)}</option>)}</select><small>{templateSourceId ? '复用当前项目的已上传文件，无需再次上传；新项目独立保存成果。' : projectTemplate==='live_cut'?'导入直播视频后自动连接口播识别。':'创建后导入录播视频或音频，连接到转码节点即可。'}</small></label>
         {projectTemplate!=='live_cut'&&<label className="project-template-option"><input type="checkbox" checked={templateLongImage} disabled={busy} onChange={event => setTemplateLongImage(event.target.checked)} /><span>包含 HTML 长图<span>{projectTemplate==='live_universal'?'提示词＋文章 2 → HTML 长图排版 → PNG 长图（默认开启）':'文章 2 → 长图网页 → PNG 长图（默认关闭）'}</span></span></label>}
       </>}

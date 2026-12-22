@@ -15,7 +15,7 @@ import './file-preview.css';
 const LargeFilePreview = lazy(() => import('./FilePreview'));
 const FileContentPreview = lazy(() => import('./FilePreview').then(module => ({default: module.FilePreviewContent})));
 
-const defaultInspectorTab = (node) => ['text_input', 'llm', 'vlm', 'iterate_llm', 'refine_llm', 'batch_llm', 'generate_image', 'html_layout'].includes(node?.data.scriptKey) ? '参数' : '节点';
+const defaultInspectorTab = (node) => ['text_input', 'llm', 'vlm', 'iterate_llm', 'refine_llm', 'batch_llm', 'generate_image', 'section_images', 'html_layout'].includes(node?.data.scriptKey) ? '参数' : '节点';
 
 export function AssetEditor({ asset, projectId, busy, onSave, onMessage, onDirtyChange }) {
   const [content, setContent] = useState('');
@@ -139,6 +139,11 @@ export default function Inspector({ node, project, graph, catalog, busy, onClose
   const previewAsset = mediaAsset || outputs.find((item) => item.id === assetId) || outputs[0];
   const Icon = node.kind === 'media' ? mediaIcons[mediaAsset?.type] || FileText : Workflow;
   const title = node.data.label || mediaAsset?.name || script?.label || '节点详情';
+  const isCopySource = script?.key === 'text_input' && graph.edges.some(edge =>
+    edge.source === node.id && edge.targetHandle === 'copyPrompt' &&
+    graph.nodes.some(n => n.id === edge.target && n.data.scriptKey === 'section_images'));
+  const copyRules = isCopySource && catalog.scripts.find(s => s.key === 'section_images')
+    ?.parameters?.find(f => f.key === 'copyPrompt')?.outputRules;
   const incoming = graph.edges.filter((edge) => edge.target === node.id);
   const canRunFrom = node.kind === 'script' || graph.edges.some((edge) => edge.source === node.id);
   const activeLabel = graph.nodes.filter(candidate => project.runtime?.[candidate.id]?.status === 'running')
@@ -158,7 +163,7 @@ export default function Inspector({ node, project, graph, catalog, busy, onClose
           {outputs.length > 1 && <select aria-label="选择成果" value={previewAsset?.id || ''} onChange={(event) => setAssetId(event.target.value)}>{outputs.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select>}
           <AssetEditor key={previewAsset.id} asset={previewAsset} projectId={project.id} busy={busy} onSave={onSave} onMessage={onMessage} onDirtyChange={reportDirty} />
         </> : <div className="inspector-empty"><FileText size={30} /><strong>成果将在这里出现</strong><p>连接相应素材，运行节点后即可预览和下载。</p></div>
-          : tab === '参数' ? <><ParameterEditor key={node.id} script={script} parameters={node.data.parameters || {}} busy={busy} onSave={onParametersChange} onDirtyChange={reportDirty} promptEditToken={promptEditToken}/>{(script?.inputs?.some(port => port.id === 'attachments') || node.data.scriptKey === 'batch_llm') && <AttachmentEditor node={node} script={script} project={project} graph={graph} catalog={catalog} busy={busy} onChange={onAttachmentsChange} onUpload={onUploadAttachments}/>}</> : <>
+          : tab === '参数' ? <><ParameterEditor copyRules={copyRules} connectedPorts={incoming.map(edge=>edge.targetHandle)} key={node.id} script={script} parameters={node.data.parameters || {}} busy={busy} onSave={onParametersChange} onDirtyChange={reportDirty} promptEditToken={promptEditToken}/>{(script?.inputs?.some(port => port.id === 'attachments') || node.data.scriptKey === 'batch_llm') && <AttachmentEditor node={node} script={script} project={project} graph={graph} catalog={catalog} busy={busy} onChange={onAttachmentsChange} onUpload={onUploadAttachments}/>}</> : <>
             <div className="node-status-row"><span>当前状态</span><StatusBadge status={runtime.status || 'pending'} /></div>
             <ProcessingProgress status={runtime.status} progress={runtime.progress} fallbackStage={script?.billable ? '等待模型或云服务返回' : '执行中'} />
             <p className="script-description">{script?.description}</p>

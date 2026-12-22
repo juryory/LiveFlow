@@ -33,6 +33,8 @@ function buildUniversalLiveGraph(options={},sourceAsset){
     add(id,'llm',8,y,label+' · LLM',{modelTask:id,outputFormat:'md'});
     link('summary-item',id);
   }
+  add('section-images','section_images',9,3.6,'分段信息图');
+  link('article2','section-images');
   if(options.includeLongImage){
     add('prompt-html','text_input',9,1,'HTML 长图 · 提示词',{text:promptPreview('html_article').defaultPrompt,outputFormat:'md'});
     add('html-article','html_layout',9,2,'HTML 长图排版',{modelTask:'htmlArticle',useReference:'yes',maxTokens:modelDefaults.output});
