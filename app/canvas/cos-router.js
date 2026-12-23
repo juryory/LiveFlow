@@ -24,7 +24,7 @@ function createCosRouter(service) {
     const storage = service.cosFactory();
     const files=await storage.list();
     if (managed.policy()) return res.json({root:'工作区',bucket:'云端文件',files:files.map(file=>({...file,key:'files/'+file.name}))});
-    res.json({root: storage.root, bucket: storage.bucket, files, canShare: true});
+    res.json({root: storage.root, bucket: storage.bucket, files, canShare: true, shareExpires: storage.shareExpires?.() ?? 900});
   }));
   const realKey = (storage,key) => {
     if (!managed.policy()) return key;
@@ -53,7 +53,7 @@ function createCosRouter(service) {
         fail('当前 COS 配置与上传时不同，请切换回原存储桶');
       const url = await storage.link(req.query.key);
       if (!url.startsWith('https://')) fail('无法生成 HTTPS 公网链接');
-      return res.json({url});
+      return res.json({url, expires: storage.shareExpires?.() ?? 900});
     }
     if (managed.policy()) return res.json({url:'/api/canvas/cos/content?'+new URLSearchParams({key:req.query.key,download:req.query.download==='1'?'1':'0'})});
     res.json({url: await service.cosFactory().link(req.query.key, req.query.download === '1')});
