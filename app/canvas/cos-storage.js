@@ -7,6 +7,15 @@ const {normalizeCosPrefix, DEFAULT_COS_PREFIX} = require('../../utils/cosPath');
 const {createArchivePlan} = require('./archive-service');
 const {fail} = require('./graph');
 
+const DEFAULT_SHARE_EXPIRES = 7 * 24 * 60 * 60;
+const MAX_SHARE_EXPIRES = 30 * 24 * 60 * 60;
+// 公网签名链接有效期：设置项 COS_SHARE_EXPIRES_SEC / 环境变量，默认 7 天，范围 60 秒 ~ 30 天。
+function resolveShareExpires() {
+  const raw = Number(settingsStore.get('COS_SHARE_EXPIRES_SEC', process.env.COS_SHARE_EXPIRES_SEC));
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_SHARE_EXPIRES;
+  return Math.min(Math.max(Math.floor(raw), 60), MAX_SHARE_EXPIRES);
+}
+
 function createCosStorage({client, configuration, prefix} = {}) {
   const config = configuration || requireCosConfiguration();
   const root = normalizeCosPrefix(prefix ?? settingsStore.get('COS_OUTPUT_PREFIX', DEFAULT_COS_PREFIX));
@@ -25,6 +34,7 @@ function createCosStorage({client, configuration, prefix} = {}) {
       Query: {'response-content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(path.posix.basename(filename)).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16))}
     }).then(data => data.Url),
     root, bucket: config.bucket, region: config.region,
+    shareExpires: resolveShareExpires,
     async exists(target, collection) {
       try {
         if (collection) {
@@ -80,7 +90,7 @@ function createCosStorage({client, configuration, prefix} = {}) {
       } while (true);
       return objects;
     },
-    link: (target, download = false) => call('getObjectUrl', {Key: key(target), Sign: true, Expires: 900,
+    link: (target, download = false) => call('getObjectUrl', {Key: key(target), Sign: true, Expires: resolveShareExpires(),
       ...(download ? {Query: {'response-content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.posix.basename(target))}`}} : {})}).then(data => data.Url),
     async text(target) {
       if (!/\.(txt|md|markdown|srt|json|csv|html|htm)$/i.test(target)) fail('此格式不支持文本预览');
