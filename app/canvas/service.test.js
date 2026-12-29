@@ -171,6 +171,101 @@ test('script failure is persisted and downstream nodes are blocked', async t => 
   assert.equal(f.service.active.has(f.project.id), false);
 });
 
+test('snapshots isolate files and parameters, queue in order, and release slots on cancellation', {timeout: 8000}, async t => {
+  const gates = new Map();
+  const f = fixture(t, async args => {
+    const id = path.basename(path.dirname(path.dirname(path.dirname(args.workDir))));
+    await new Promise(resolve => gates.set(id, resolve));
+    return executeScript(args);
+  });
+  const asset = f.upload();
+  f.upload('unused.srt');
+  const short = script('short', 'short_subtitle');
+  short.data.parameters = {maxChars: 8};
+  const graph = {nodes:[media('source',asset.id),short], edges:[edge('source','short')]};
+  const original = f.update(graph);
+  const {service} = f;
+  const submit = () => service.submitSnapshot(original.id, service.get(original.id).revision);
+  const first = submit();
+  short.data.parameters.maxChars = 14;
+  f.update(graph);
+  service.editText(original.id,asset.id,subtitle.replace('市场','行业'));
+  assert.throws(() => service.submitSnapshot(original.id, original.revision), e => e.status === 409);
+  const jobs = [first, submit(), submit(), submit(), submit()];
+  const done = jobs.map(job => service.active.get(job.id).promise);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([...gates.keys()],jobs.slice(0,3).map(job => job.id));
+  assert.equal(first.assets.length,1);
+  assert.equal(first.graph.nodes[1].data.parameters.maxChars,8);
+  assert.equal(jobs[1].graph.nodes[1].data.parameters.maxChars,14);
+  assert.equal(service.text(first.id,first.assets[0].id),subtitle);
+  assert.match(service.text(jobs[1].id,jobs[1].assets[0].id),/行业/);
+  assert.equal(service.get(original.id).run,null);
+  assert.equal(jobs[3].run.status,'queued');
+  assert.throws(() => service.idle(jobs[3].id), e => e.status === 409);
+  service.cancel(jobs[4].id);
+  service.cancel(first.id);
+  gates.get(first.id)();
+  await done[0];
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(jobs[3].run.status,'running');
+  for (const job of jobs.slice(1,4)) gates.get(job.id)();
+  await Promise.all(done);
+  assert.deepEqual(jobs.map(j => j.run.status), ['cancelled','completed','completed','completed','cancelled']);
+  assert.equal(gates.size,4);
+  assert.equal(service.active.size,0);
+  const restarted = new CanvasService(f.options);
+  assert.equal(restarted.snapshotList().tasks.filter(j => j.status === 'completed').length,3);
+});
+
+test('snapshot remaps attached files and preserves a queued prompt after the original is deleted', async t => {
+  const f = fixture(t, async () => {throw new Error('queued task must not execute');});
+  const attachment = f.upload('brief.txt', 'original brief');
+  const llm = script('writer', 'llm');
+  llm.data.parameters = {prompt: '提取金句'};
+  llm.data.attachmentAssetIds = [attachment.id];
+  const source = f.update({nodes:[llm], edges:[]});
+  f.service.snapshotLimit = 0;
+  const task = f.service.submitSnapshot(source.id, source.revision);
+  const data = task.graph.nodes[0].data;
+  assert.notEqual(data.attachmentAssetIds[0], attachment.id);
+  assert.equal(data.attachmentAssetIds[0], task.assets[0].id);
+  f.service.deleteProject(source.id, {revision:source.revision});
+  assert.equal(data.parameters.prompt,'提取金句');
+  assert.equal(f.service.text(task.id,task.assets[0].id),'original brief');
+  const restarted = new CanvasService(f.options);
+  assert.equal(restarted.get(task.id).run.status,'failed');
+  assert.equal(restarted.snapshotList().tasks[0].status,'failed');
+  restarted.deleteProject(task.id, {revision:restarted.get(task.id).revision});
+  assert.equal(restarted.snapshotList().tasks.length,0);
+});
+
+test('two projects run identical graphs concurrently and cancellation stays local', async t => {
+  let release;
+  const gate = new Promise(resolve => {release = resolve;});
+  const f = fixture(t, async args => {await gate; return executeScript(args);});
+  const asset = f.upload();
+  const first = f.update({nodes: [media('source', asset.id), script('a', 'short_subtitle')], edges: [edge('source', 'a')]});
+  const second = f.service.duplicateProject(first.id, {revision: first.revision});
+  const runs = [first, second].map(({id}) => {
+    f.service.run(id);
+    return f.service.active.get(id).promise;
+  });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    for (const {id} of [first, second]) {
+      assert.equal(f.service.get(id).runtime.a.status, 'running');
+      assert.throws(() => f.service.run(id), error => error.status === 409);
+    }
+    f.service.cancel(first.id);
+  } finally {
+    release();
+    await Promise.all(runs);
+  }
+  assert.equal(f.service.get(first.id).run.status, 'cancelled');
+  assert.equal(f.service.get(second.id).run.status, 'completed');
+});
+
 test('cancellation keeps the running project locked until its current handler settles', async t => {
   let release, started;
   const gate = new Promise(resolve => {release = resolve;});
@@ -261,6 +356,9 @@ test('HTTP upload → save → real HTML run exposes sandboxed artifact and edit
     response = await fetch(`${base}/projects/${f.project.id}`);
     const complete = await response.json();
     assert.equal(complete.run.status, 'completed');
+    const summary = await (await fetch(`${base}/projects/${f.project.id}?include=run-status`)).json();
+    assert.deepEqual(summary, {id: complete.id, name: complete.name, revision: complete.revision,
+      run: {id: complete.run.id, status: 'completed'}});
     const output = complete.runtime.html.outputs[0];
     response = await fetch(`${base}/projects/${f.project.id}/assets/${output.id}/content`);
     assert.equal(response.status, 200);
@@ -274,6 +372,15 @@ test('HTTP upload → save → real HTML run exposes sandboxed artifact and edit
     assert.equal((await response.json()).runtime.html.status, 'stale');
     response = await fetch(`${base}/projects/${f.project.id}/assets/${asset.id}/text`);
     assert.equal((await response.json()).content, '# Updated market notes');
+    response = await fetch(`${base}/projects/${f.project.id}/tasks`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision:f.service.get(f.project.id).revision})
+    });
+    assert.equal(response.status,202);
+    const job = await response.json();
+    await f.service.active.get(job.id)?.promise;
+    assert.equal((await (await fetch(base+'/tasks')).json()).tasks[0].status,'completed');
+    assert.deepEqual((await (await fetch(base+'/projects')).json()).projects.map(p => p.id),[f.project.id]);
+    assert.equal(f.service.get(job.id).snapshot.sourceId,f.project.id);
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

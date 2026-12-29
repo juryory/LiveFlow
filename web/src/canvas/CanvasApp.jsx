@@ -5,6 +5,7 @@ import { exportCanvas } from './export-canvas';
 import { Cloud, LogOut, ImageDown } from 'lucide-react';
 import { ReactFlow, Background, Controls, MiniMap, SelectionMode, useKeyPress } from '@xyflow/react';
 import { LayoutGrid, FolderOpen, Workflow, Settings, Sun, Moon, Clock, Plus, Copy, Search, Play, Square, Upload, Link, Check, Download, ChevronDown, ChevronRight, X, RotateCcw, PanelRightClose, FileText, AlertCircle, LoaderCircle, ArrowUpRight, Trash2, GripVertical } from 'lucide-react';
+import { TaskCenter } from './TaskCenter';
 import { useProject } from './useProject';
 import { connectionProblem, describeMedia, findFreePosition, formatSize, mediaLabels, newNode, resolveScriptPorts } from './graph';
 import { downloadProject } from './api';
@@ -57,6 +58,9 @@ export default function CanvasApp() {
   // React Flow's guarded key hook ignores Space typed into input/textarea fields.
   const spacePanning = useKeyPress('Space', { actInsideInputWithModifier: false });
   const { catalog, projects, project, graph, busy, running, loading, error, saveState } = state;
+  const navigationBusy = loading || state.working || project?.cloudTransfer?.status === 'uploading';
+  const [latestTask, setLatestTask] = useState(null);
+  const runLabels = {queued: '排队中', running: '运行中', review: '待审核', completed: '已完成', failed: '失败', cancelled: '已停止'};
   const {theme, themeMode, setThemeMode} = useTheme();
   const [selection, setSelection] = useState({ nodes: [], edges: [] });
   const [nodeMeasurements, setNodeMeasurements] = useState({});
@@ -432,7 +436,13 @@ export default function CanvasApp() {
   };
   const run = async (target) => {
     if (assetDirty) { setToast('请先保存内容或参数，再运行工作流'); return; }
-    try { await state.run(target); setLogOpen(true); } catch { /* Error banner includes missing input detail. */ }
+    try {
+      const task = await state.run(target);
+      if (task) {
+        setLatestTask(task);
+        setToast(`任务 ${task.id.slice(0, 6)} ${task.status === 'queued' ? '已排队' : '已启动'}，可继续编辑画布，在任务中心查看进度和成果`);
+      } else if (target) setLogOpen(true);
+    } catch { /* Error banner includes missing input detail. */ }
   };
   const runFrom = async (start) => {
     if (assetDirty) { setToast('请先保存内容或参数，再运行工作流'); return; }
@@ -523,7 +533,7 @@ export default function CanvasApp() {
     setProjectTemplate(template);
     setTemplateLongImage(Boolean(liveTemplates.find(item=>item.key===template)?.defaultLongImage));
     setProjectCreateError('');
-    setTemplateSourceId(template==='live_cut'?'':liveSources.find(asset => !asset.producerNodeId)?.id || liveSources[0]?.id || '');
+    setTemplateSourceId(running || template==='live_cut'?'':liveSources.find(asset => !asset.producerNodeId)?.id || liveSources[0]?.id || '');
     setModal('project');
   };
   const focusLiveBranch = ({keys = [], ids = [], includeMedia = false}) => {
@@ -594,7 +604,12 @@ export default function CanvasApp() {
           <a className="drive-launch" href="/drive" target="_blank" rel="noopener noreferrer" aria-label="COS 云端文件" title="打开 COS 云端文件">
             <Cloud size={17} strokeWidth={1.9}/><span>云盘</span><ArrowUpRight size={13} strokeWidth={2} aria-hidden="true"/>
           </a> :
-          <button className="drive-launch" aria-label="COS 云端文件" title="打开 COS 云端文件" disabled={busy || assetDirty || loading} onClick={() => state.save().then(() => setModal('cos')).catch(noop)}><Cloud size={17}/><span>云盘</span></button>)}<span className="product-version">WORKSPACE</span>
+          <button className="drive-launch" aria-label="COS 云端文件" title="打开 COS 云端文件" disabled={busy || assetDirty || loading} onClick={() => state.save().then(() => setModal('cos')).catch(noop)}><Cloud size={17}/><span>云盘</span></button>)}<TaskCenter latest={latestTask} current={project} disabled={navigationBusy} onOpen={async (id, returning) => {
+            if (assetDirtyRef.current) throw new Error('请先保存素材或节点参数');
+            await state.switchProject(id);
+            setView('画布');
+            setLogOpen(!returning);
+          }}/>
         <div className="theme-switch" role="group" aria-label="主题模式"><button aria-label="自动主题" title="自动主题：本地时间 07:00–19:00 亮色，其余时间深色" aria-pressed={themeMode === 'auto'} className={themeMode === 'auto' ? 'active' : ''} onClick={() => setThemeMode('auto')}><Clock size={16} /></button><button aria-label="浅色主题" title="始终使用浅色主题" aria-pressed={themeMode === 'light'} className={themeMode === 'light' ? 'active' : ''} onClick={() => setThemeMode('light')}><Sun size={16} /></button><button aria-label="深色主题" title="始终使用深色主题" aria-pressed={themeMode === 'dark'} className={themeMode === 'dark' ? 'active' : ''} onClick={() => setThemeMode('dark')}><Moon size={16} /></button></div>
         <button className={`save-status ${saveState === 'error' ? 'has-error' : ''}`} disabled={!project || busy} onClick={() => state.save().catch(noop)}>{saveState === 'saving' ? <LoaderCircle size={13} className="status-spinner" /> : <Check size={13} />}{saveLabels[saveState]}</button>
         <input ref={workflowFileRef} type="file" accept=".json,application/json" hidden aria-label="选择工作流文件" onChange={async event => {
@@ -609,18 +624,18 @@ export default function CanvasApp() {
           } catch (failure) {state.setError(failure instanceof SyntaxError ? '工作流文件不是有效的 JSON' : failure.message);}
         }}/>
         {view === '画布' && <>
-        <button className="button" disabled={busy || loading} onClick={() => workflowFileRef.current.click()}><Upload size={14}/>导入工作流</button>
+        <button className="button" disabled={navigationBusy} onClick={() => workflowFileRef.current.click()}><Upload size={14}/>导入工作流</button>
         <button className="button export-button" title="导出处理节点、连线和参数，素材和附件需单独上传" disabled={!project || assetDirty} onClick={() => {downloadProject(portableWorkflow(state.exportSnapshot())); setToast('工作流已导出；不包含素材文件和运行结果。');}}><Download size={14} />导出工作流</button>
-        {running ? <button className="button primary" disabled={state.working} onClick={() => state.cancel().catch(noop)}><Square size={13} />停止运行</button>
+        {running ? <button className="button primary" disabled={state.working} onClick={() => state.cancel().catch(noop)}><Square size={13} />{project.run.status === 'queued' ? '取消排队' : '停止运行'}</button>
           : waitingNode?.data.scriptKey==='cut_review' ? <button className="button primary" disabled={busy} onClick={()=>setModal('cuts')}>审核选题</button>
-          : <button className="button primary" disabled={busy || !project || !graph.nodes.some((node) => node.kind === 'script')} onClick={() => run()}><Play size={13} fill="currentColor" />运行工作流</button>}</>}
+          : <button className="button primary" title="创建独立任务，提交后可继续编辑画布" disabled={busy || !project || !graph.nodes.some((node) => node.kind === 'script')} onClick={() => run()}><Play size={13} fill="currentColor" />运行工作流</button>}</>}
       </div>
     </header>
 
     <div className="projectbar">
-      {view === '画布' ? <div className="project-switch"><Workflow size={17} /><select aria-label="切换项目" value={project?.id || ''} disabled={busy || loading} onChange={(event) => { if (assetDirty && !window.confirm('素材内容尚未保存，放弃修改并切换项目？')) return; state.switchProject(event.target.value).catch(noop); }}>{!project && <option value="">{loading ? '加载工作台…' : '暂无项目'}</option>}{projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button title="新建项目" disabled={busy || loading} onClick={() => openProjectModal()}><Plus size={15} /></button><button title="复制工作流" aria-label="复制工作流" disabled={busy || loading || !project} onClick={() => openProjectAction('duplicate-project')}><Copy size={14} /></button><button className="project-delete-button" title="删除工作流" aria-label="删除工作流" disabled={busy || loading || !project} onClick={() => openProjectAction('delete-project')}><Trash2 size={14} /></button></div> : <strong>文件管理</strong>}
+      {view === '画布' ? <div className="project-switch"><Workflow size={17} /><select aria-label="切换项目" value={project?.id || ''} disabled={navigationBusy} title={running ? '切换项目后，当前工作流会继续运行' : '切换项目'} onChange={(event) => { if (assetDirty && !window.confirm('素材内容尚未保存，放弃修改并切换项目？')) return; state.switchProject(event.target.value).catch(noop); }}>{project?.snapshot && <option value={project.id}>任务 · {project.name}</option>}{!project && <option value="">{loading ? '加载工作台…' : '暂无项目'}</option>}{projects.map((item) => <option key={item.id} value={item.id}>{runLabels[item.run?.status] ? `【${runLabels[item.run.status]}】` : ''}{item.name}</option>)}</select><button title="新建项目" disabled={navigationBusy} onClick={() => openProjectModal()}><Plus size={15} /></button><button title="复制工作流" aria-label="复制工作流" disabled={busy || loading || !project} onClick={() => openProjectAction('duplicate-project')}><Copy size={14} /></button><button className="project-delete-button" title="删除工作流" aria-label="删除工作流" disabled={busy || loading || !project} onClick={() => openProjectAction('delete-project')}><Trash2 size={14} /></button></div> : <strong>文件管理</strong>}
       <div className="view-tabs">{[['画布', '画布'], ['成果', '文件']].map(([value, label]) => <button key={value} className={view === value ? 'active' : ''} onClick={() => value === '成果' ? showFiles() : showCanvas()}>{label}</button>)}</div>
-      {view === '画布' && <div className="project-tools"><button title="导入素材" disabled={busy || !project} onClick={() => fileRef.current.click()}><Upload size={15}/><span>导入素材</span></button>{preferredLiveTemplate && <button title={liveTemplateNames[preferredLiveTemplate.key]} disabled={busy || loading} onClick={() => openProjectModal(preferredLiveTemplate.key)}><Workflow size={15} /><span>{preferredLiveTemplate.key === 'live_universal' ? '基础直播模板' : '直播模板'}</span></button>}<button title="导出整张高清画布 PNG" disabled={!flow || exporting} onClick={async () => {
+      {view === '画布' && <div className="project-tools"><button title="导入素材" disabled={busy || !project} onClick={() => fileRef.current.click()}><Upload size={15}/><span>导入素材</span></button>{preferredLiveTemplate && <button title={liveTemplateNames[preferredLiveTemplate.key]} disabled={navigationBusy} onClick={() => openProjectModal(preferredLiveTemplate.key)}><Workflow size={15} /><span>{preferredLiveTemplate.key === 'live_universal' ? '基础直播模板' : '直播模板'}</span></button>}<button title="导出整张高清画布 PNG" disabled={!flow || exporting} onClick={async () => {
         setExporting(true);
         try { await exportCanvas(flow, project?.name, theme); }
         catch (error) { setToast(error.message || '画布导出失败'); }
@@ -708,11 +723,25 @@ export default function CanvasApp() {
       </> : <AllFiles project={fileProject} catalog={catalog} busy={files.busy} onChoose={changeFile}
         activeProject={project} inspectedAssetId={libraryInspection?.assetId}
         onUploadCos={files.uploadCos} onCancelCos={files.cancelCos} onDelete={requestAssetDelete} onDeleteFolder={requestFolderDelete} />}
-      {view === '画布' && <div className={`run-log ${logOpen ? 'expanded' : ''}`}><button onClick={() => setLogOpen((value) => !value)}><ChevronDown size={15} /><strong>运行记录</strong>{project?.run ? <StatusBadge status={project.run.status} /> : <span className="log-idle">尚未运行</span>}<span className="latest-log">{lastLog?.message || '连接好素材和处理节点后，点击运行工作流。'}</span><span className="log-detail">{logOpen ? '收起' : '详情'}<ChevronRight size={13} /></span></button>{logOpen && <div className="log-lines">{logs.length ? logs.map((item, index) => <p key={index}><time>{item.at ? new Date(item.at).toLocaleTimeString('zh-CN') : ''}</time>{item.message}</p>) : <p>暂无执行日志</p>}{project?.run?.error && <p className="inline-error">{project.run.error}</p>}</div>}</div>}
+      {view === '画布' && <div className={`run-log ${logOpen ? 'expanded' : ''}`}><button onClick={() => setLogOpen((value) => !value)}><ChevronDown size={15} /><strong>运行记录</strong>{project?.run ? <StatusBadge status={project.run.status} /> : <span className="log-idle">当前画布</span>}<span className="latest-log">{lastLog?.message || '完整工作流的进度和成果请到任务中心查看。'}</span><span className="log-detail">{logOpen ? '收起' : '详情'}<ChevronRight size={13} /></span></button>{logOpen && <div className="log-lines">{logs.length ? logs.map((item, index) => <p key={index}><time>{item.at ? new Date(item.at).toLocaleTimeString('zh-CN') : ''}</time>{item.message}</p>) : <p>暂无节点运行日志</p>}{project?.run?.error && <p className="inline-error">{project.run.error}</p>}</div>}</div>}
     </main>
 
     {libraryInspection && fileProject && <LibraryInspector onUploadCos={files.uploadCos} key={`${fileProject.id}:${libraryInspection.kind}:${libraryInspection.assetId || libraryInspection.scriptKey}`} inspection={libraryInspection} project={fileProject} catalog={catalog} busy={files.busy} onClose={closeInspector} onDelete={requestAssetDelete} onSave={files.updateText} onMessage={setToast} onDirtyChange={reportAssetDirty} />}
-    {selected && project && <Inspector key={`${project.id}:${selected.id}`} node={selected} project={project} graph={graph} catalog={catalog} busy={busy} promptEditToken={promptEditRequest?.nodeId === selected.id ? promptEditRequest.token : null} onUploadAttachments={async files => {
+    {selected && project && <Inspector key={`${project.id}:${selected.id}`} node={selected} onReplaceMedia={async (assetId, file) => {
+      const target = selected.id;
+      if (file) {
+        const [uploaded] = await state.importFiles([file], null, {addToCanvas: false});
+        if (!uploaded || state.exportSnapshot()?.id !== project.id) return;
+        if (uploaded.type !== project.assets.find(asset => asset.id === selected.data.assetId)?.type) {
+          setToast('新素材已导入，类型与原节点不同，未替换');
+          return;
+        }
+        assetId = uploaded.id;
+      }
+      state.editGraph(value => ({...value, nodes: value.nodes.map(node =>
+        node.id === target ? {...node, data: {...node.data, assetId}} : node)}));
+      setToast('素材已替换，已提交的任务继续使用原素材');
+    }} project={project} graph={graph} catalog={catalog} busy={busy} promptEditToken={promptEditRequest?.nodeId === selected.id ? promptEditRequest.token : null} onUploadAttachments={async files => {
       const targetId = selected.id, targetProjectId = project.id;
       const uploaded = await state.importFiles(files, null, {addToCanvas: false});
       if (state.exportSnapshot()?.id === targetProjectId && uploaded.length) state.editGraph(value => ({...value, nodes: value.nodes.map(node => node.id === targetId ? {...node, data: {...node.data, attachmentAssetIds: [...new Set([...(node.data.attachmentAssetIds || []), ...uploaded.map(asset => asset.id)])].slice(0, 10), attachmentMissing: false}} : node)}));
@@ -763,9 +792,9 @@ export default function CanvasApp() {
     {modal === 'settings' && <SettingsPanel onClose={() => setModal(null)} onSaved={() => state.refreshCatalog().then(() => setToast('设置已保存，节点将使用最新配置')).catch(failure => state.setError(`设置已保存，刷新节点选项失败：${failure.message}`))} />}
     {modal === 'duplicate-project' && <Modal title="复制工作流" onClose={() => {if (!busy) setModal(null);}}><form onSubmit={duplicateWorkflow}><label>副本名称<input autoFocus required maxLength={150} disabled={busy} value={projectActionName} onChange={event => setProjectActionName(event.target.value)} /></label><p>保留节点、连线、参数和输入素材，创建一份可以独立编辑和运行的工作流。历史产物和执行状态留在原工作流中。</p>{projectActionError && <p className="inline-error" role="alert">{projectActionError}</p>}<button className="button primary" type="submit" disabled={busy || !projectActionName.trim()}>{busy ? <LoaderCircle size={14} className="status-spinner" /> : <Copy size={14} />}{busy ? '复制中…' : '创建副本'}</button></form></Modal>}
     {modal === 'delete-project' && <Modal title="删除工作流" onClose={() => {if (!busy) setModal(null);}}><div className="delete-asset-confirm"><p>永久删除工作流 <strong>“{project?.name}”</strong>？</p><div className="delete-impact"><span><strong>{graph.nodes.length} 个节点</strong> · {graph.edges.length} 条连接 · {project?.assets.length || 0} 项素材与产物</span><p>该工作流的素材、全部历史产物及运行记录会一并删除。</p></div><p>此操作无法撤销，其它工作流中的文件会保留。</p>{assetDirty && <p className="muted">当前尚未保存的内容或参数也会丢弃。</p>}{projectActionError && <p className="inline-error" role="alert">{projectActionError}</p>}<div><button className="button" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="button primary" disabled={busy} onClick={deleteWorkflow}>{busy ? <LoaderCircle size={14} className="status-spinner" /> : <Trash2 size={14} />}{busy ? '删除中…' : '确认删除工作流'}</button></div></div></Modal>}
-    {modal === 'project' && <Modal title="新建工作流" onClose={() => { if (!busy) setModal(null); }}><form onSubmit={async (event) => {
+    {modal === 'project' && <Modal title="新建工作流" onClose={() => { if (!navigationBusy) setModal(null); }}><form onSubmit={async (event) => {
       event.preventDefault();
-      if (busy || !projectName.trim()) return;
+      if (navigationBusy || !projectName.trim()) return;
       if (assetDirtyRef.current && !window.confirm('素材内容或参数尚未保存，放弃修改并新建项目？')) return;
       setProjectCreateError('');
       try {
@@ -776,15 +805,15 @@ export default function CanvasApp() {
         setToast(liveTemplateSelected ? '直播工作流已创建，节点和连线可继续调整' : '项目已创建');
       } catch (failure) { setProjectCreateError(failure.message); }
     }}>
-      <label>项目名称<input autoFocus required disabled={busy} maxLength={100} value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="例如：11月财经直播" /></label>
-      {liveTemplates.length > 0 && <label>起始模板<select value={projectTemplate} disabled={busy} onChange={event => {const template = event.target.value; setProjectTemplate(template);setTemplateSourceId(''); setTemplateLongImage(Boolean(liveTemplates.find(item=>item.key===template)?.defaultLongImage)); if (!projectName.trim() || Object.values(liveTemplateNames).includes(projectName)) setProjectName(liveTemplateNames[template] || '');}}><option value="blank">空白画布</option>{liveTemplates.map(template => <option key={template.key} value={template.key}>{liveTemplateNames[template.key] || template.name}</option>)}</select></label>}
+      <label>项目名称<input autoFocus required disabled={navigationBusy} maxLength={100} value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="例如：11月财经直播" /></label>
+      {liveTemplates.length > 0 && <label>起始模板<select value={projectTemplate} disabled={navigationBusy} onChange={event => {const template = event.target.value; setProjectTemplate(template);setTemplateSourceId(''); setTemplateLongImage(Boolean(liveTemplates.find(item=>item.key===template)?.defaultLongImage)); if (!projectName.trim() || Object.values(liveTemplateNames).includes(projectName)) setProjectName(liveTemplateNames[template] || '');}}><option value="blank">空白画布</option>{liveTemplates.map(template => <option key={template.key} value={template.key}>{liveTemplateNames[template.key] || template.name}</option>)}</select></label>}
       {liveTemplateSelected && <>
         {projectTemplate==='live_cut'?<div className="project-template-summary"><strong>口播识别 → 智能选题 → 审核 → 精剪 → MP4 与 PR</strong><p>围炉财经横置机位 · 1920×1080 / 50 fps / 48 kHz 双声道。默认将逐句文本发送给所选 AI 模型，也可在「智能选题」中选择本地试剪。</p></div>:<div className="project-template-summary"><strong>{projectTemplate === 'live_universal' ? '直播原片 → 语音识别 → 图文与智能选片并行' : projectTemplate === 'live_llm' ? '录播素材 → 字幕分段 → 批量 LLM → 按序合并 → 图文产出' : '录播素材 → 音频字幕 → 内容提炼 → 图文产出'}</strong><p>预接 {(selectedLiveTemplate?.scriptCount ?? (projectTemplate === 'live_universal' ? 20 : projectTemplate === 'live_llm' ? 23 : 21)) + (templateLongImage ? selectedLiveTemplate?.optionalLongImageNodeCount ?? 2 : 0)} 个处理节点。公众号文章 2 按二级标题生成信息图，默认每节调用文本模型。{projectTemplate === 'live_universal' ? '默认腾讯云识别并区分说话人。一支生成总结和两篇文章，另一支提取观点、海选、评审并复核首尾。选片台提供 50 fps 时间码，无需人工确认即可完成工作流。' : projectTemplate === 'live_llm' ? '通过通用 LLM、批量 LLM 和按序合并生成总结、文章、时间轴与短视频打点，提示词、附件和模型可逐节点调整。' : '包含两种公众号文章、生图文章、配图、时间轴和短视频打点。模型与提示词沿用系统设置。'}</p></div>}
-        <label>直播素材<select value={templateSourceId} disabled={busy} onChange={event => setTemplateSourceId(event.target.value)}><option value="">稍后导入素材</option>{liveSources.map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {formatSize(asset.size)}</option>)}</select><small>{templateSourceId ? '复用当前项目的已上传文件，无需再次上传；新项目独立保存成果。' : projectTemplate==='live_cut'?'导入直播视频后自动连接口播识别。':'创建后导入录播视频或音频，连接到转码节点即可。'}</small></label>
-        {projectTemplate!=='live_cut'&&<label className="project-template-option"><input type="checkbox" checked={templateLongImage} disabled={busy} onChange={event => setTemplateLongImage(event.target.checked)} /><span>包含 HTML 长图<span>{projectTemplate==='live_universal'?'提示词＋文章 2 → HTML 长图排版 → PNG 长图':'文章 2 → 长图网页 → PNG 长图（默认关闭）'}</span></span></label>}
+        <label>直播素材<select value={templateSourceId} disabled={navigationBusy} onChange={event => setTemplateSourceId(event.target.value)}><option value="">稍后导入素材</option>{liveSources.map(asset => <option key={asset.id} value={asset.id}>{asset.name} · {formatSize(asset.size)}</option>)}</select><small>{templateSourceId ? '复用当前项目的已上传文件，无需再次上传；新项目独立保存成果。' : projectTemplate==='live_cut'?'导入直播视频后自动连接口播识别。':'创建后导入录播视频或音频，连接到转码节点即可。'}</small></label>
+        {projectTemplate!=='live_cut'&&<label className="project-template-option"><input type="checkbox" checked={templateLongImage} disabled={navigationBusy} onChange={event => setTemplateLongImage(event.target.checked)} /><span>包含 HTML 长图<span>{projectTemplate==='live_universal'?'提示词＋文章 2 → HTML 长图排版 → PNG 长图':'文章 2 → 长图网页 → PNG 长图（默认关闭）'}</span></span></label>}
       </>}
       {projectCreateError && <p className="inline-error" role="alert">{projectCreateError}</p>}
-      <button className="button primary" disabled={busy || !projectName.trim()} type="submit">{busy ? <LoaderCircle size={14} className="status-spinner" /> : <Plus size={14} />}{busy ? '创建中…' : '创建项目'}</button>
+      <button className="button primary" disabled={navigationBusy || !projectName.trim()} type="submit">{navigationBusy ? <LoaderCircle size={14} className="status-spinner" /> : <Plus size={14} />}{navigationBusy ? '创建中…' : '创建项目'}</button>
     </form></Modal>}
     {modal === 'link' && <Modal title={contextLinkRef.current ? '新建网页链接节点。' : '把网页加入素材库。'} onClose={() => { contextLinkRef.current = null; setModal(null); }}><form onSubmit={async (event) => { event.preventDefault(); const position = contextLinkRef.current; try { const asset = await state.importLink(linkUrl, linkName.trim() || undefined); if (position) addAsset(asset, position); setToast(position ? '网页链接节点已添加' : '网页链接已保存'); } catch { /* Parent displays the request error. */ } finally { contextLinkRef.current = null; setModal(null); } }}><label>网页地址<input autoFocus type="url" required value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} placeholder="https://…" /></label><label>名称（可选）<input maxLength={150} value={linkName} onChange={(event) => setLinkName(event.target.value)} placeholder="给参考网页起个名字" /></label><p>保存链接用于参考；需要处理网页内容时，请导入 HTML 文件。</p><button className="button primary" disabled={busy} type="submit"><Link size={14} />添加网页</button></form></Modal>}
     {deleteTarget && <Modal title={deleteTarget.folder ? '删除文件夹' : '删除素材'} onClose={() => { if (!files.busy) setDeleteTarget(null); }}>

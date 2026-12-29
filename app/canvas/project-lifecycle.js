@@ -56,20 +56,26 @@ function removeOwnTree(root, target) {
   fs.rmSync(target, {recursive: true, force: true});
 }
 
-function duplicateProject(service, id, {name, revision} = {}) {
+function duplicateProject(service, id, {name, revision} = {}, launchSnapshot = null) {
   const source = assertRevision(service, id, revision);
   if (name !== undefined && (typeof name !== 'string' || !name.trim())) fail('请输入有效的工作流名称');
   const referenced = new Set(source.graph.nodes.filter(node => node.kind === 'media').map(node => node.data.assetId));
+  for (const node of source.graph.nodes) for (const assetId of node.data.attachmentAssetIds || []) referenced.add(assetId);
   const produced = new Set(Object.values(source.runtime || {}).flatMap(runtime => (runtime.outputs || []).map(asset => asset.id)));
   const originals = asset => !asset.runId && !asset.producerNodeId && !asset.sourceNodeId && !asset.sourceRunId
     && !asset.producerNode?.id && !produced.has(asset.id)
     && (['import', 'link'].includes(asset.origin) || (!asset.origin && asset.lineageVersion == null));
-  const selected = source.assets.filter(asset => referenced.has(asset.id) || originals(asset));
+  const selected = source.assets.filter(asset => referenced.has(asset.id) || (!launchSnapshot && originals(asset)));
   const assetMap = new Map();
   const createdAt = new Date().toISOString();
   const next = {id: randomUUID(), name: String(name?.trim() || `${source.name} · 副本`).slice(0, 150), revision: 0,
     createdAt, assets: [], graph: {nodes: [], edges: []}, runtime: {}, run: null};
   if (source.template) next.template = JSON.parse(JSON.stringify(source.template));
+  if (launchSnapshot) {
+    next.snapshot = {sourceId: source.snapshot?.sourceId || id, sourceName: source.snapshot?.sourceName || source.name,
+      revision, createdAt, input: selected.find(asset => ['video','audio'].includes(asset.type))?.name || selected[0]?.name};
+    next.name = [next.snapshot.sourceName.slice(0,65), next.snapshot.input?.slice(0,70), next.id.slice(0,6)].filter(Boolean).join(' · ');
+  }
   const sourceRoot = service.projectDir(id), plans = [];
   for (const asset of selected) {
     const copy = {id: randomUUID(), name: asset.name, type: asset.type, format: asset.format,
@@ -93,6 +99,8 @@ function duplicateProject(service, id, {name, revision} = {}) {
   }
   const graph = JSON.parse(JSON.stringify(source.graph));
   for (const node of graph.nodes) if (node.kind === 'media') node.data.assetId = assetMap.get(node.data.assetId);
+  for (const node of graph.nodes) if (node.data.attachmentAssetIds)
+    node.data.attachmentAssetIds = node.data.attachmentAssetIds.map(assetId => assetMap.get(assetId));
   next.graph = normalizeGraph(graph, next.assets);
   const destination = service.projectDir(next.id), metadata = service.store.file(next.id);
   let directoryCreated = false, metadataAttempted = false;
@@ -117,7 +125,7 @@ function duplicateProject(service, id, {name, revision} = {}) {
       }
     }
     metadataAttempted = true;
-    return service.store.save(next);
+    return launchSnapshot ? launchSnapshot(next) : service.store.save(next);
   } catch (error) {
     if (metadataAttempted) for (const file of [metadata, `${metadata}.tmp`]) {
       try { safePath(service.store.root, file, {missing: true}); fs.unlinkSync(file); }

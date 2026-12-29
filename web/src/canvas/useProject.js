@@ -4,6 +4,7 @@ import { projectPath, request, unwrapProject } from './api';
 import { findFreePosition, newNode } from './graph';
 import { uploadFile } from './upload';
 
+const inFlight = project => ['queued', 'running'].includes(project?.run?.status);
 const emptyGraph = () => ({ nodes: [], edges: [] });
 
 export function useProject(fileOwnerId) {
@@ -39,11 +40,11 @@ export function useProject(fileOwnerId) {
     }
     // File previews must never change the active canvas or its URL.
     if (fileOwnerId !== undefined) return;
-    setProjects((items) => {
-      const summary = { id: next.id, name: next.name, revision: next.revision };
+    if (!next.snapshot) setProjects((items) => {
+      const summary = { id: next.id, name: next.name, revision: next.revision, run: next.run };
       return [summary, ...items.filter((item) => item.id !== next.id)];
     });
-    localStorage.setItem('liveflow-active-project', next.id);
+    localStorage.setItem('liveflow-active-project', next.snapshot?.sourceId || next.id);
     const url = new URL(window.location.href);
     if (url.searchParams.has('project') && url.searchParams.get('project') !== next.id) {
       url.searchParams.set('project', next.id);
@@ -52,7 +53,7 @@ export function useProject(fileOwnerId) {
   }, [fileOwnerId]);
 
   const editGraph = useCallback((update) => {
-    if (!projectRef.current || projectRef.current.run?.status === 'running') return;
+    if (!projectRef.current || inFlight(projectRef.current)) return;
     const next = typeof update === 'function' ? update(graphRef.current) : update;
     graphRef.current = next;
     setGraph(next);
@@ -131,23 +132,48 @@ export function useProject(fileOwnerId) {
   }, [load, fileOwnerId, adopt]);
 
   useEffect(() => {
-    if (project?.run?.status !== 'running' && project?.cloudTransfer?.status !== 'uploading') return;
+    if (!inFlight(project) && project?.cloudTransfer?.status !== 'uploading') return;
     let stopped = false;
     let timer;
     const poll = async () => {
       try {
         const next = unwrapProject(await request(projectPath(project.id)));
-        if (!stopped) {
+        if (!stopped && projectRef.current?.id === project.id) {
           adopt(next, !dirtyRef.current);
-          if (next.run?.status === 'running' || next.cloudTransfer?.status === 'uploading') timer = setTimeout(poll, 1000);
+          if (inFlight(next) || next.cloudTransfer?.status === 'uploading') timer = setTimeout(poll, 1000);
         }
       } catch (failure) {
-        if (!stopped) { setError(failure.message); timer = setTimeout(poll, 2500); }
+        if (!stopped && projectRef.current?.id === project.id) { setError(failure.message); timer = setTimeout(poll, 2500); }
       }
     };
     timer = setTimeout(poll, 700);
     return () => { stopped = true; clearTimeout(timer); };
   }, [project?.id, project?.run?.status, project?.cloudTransfer?.status, adopt]);
+
+  // Background runs only update the picker. Never adopt their graph or change the active URL.
+  const backgroundIds = projects.filter(item => item.id !== project?.id && item.run?.status === 'running')
+    .map(item => item.id).join(',');
+  useEffect(() => {
+    if (!backgroundIds) return;
+    let stopped = false;
+    let timer;
+    const poll = async () => {
+      await Promise.all(backgroundIds.split(',').map(async id => {
+        try {
+          const summary = await request(`${projectPath(id)}?include=run-status`);
+          if (stopped || projectRef.current?.id === id || summary.run?.status === 'running') return;
+          setProjects(items => items.map(item => item.id === id && item.revision <= summary.revision
+            ? {...item, ...summary} : item));
+        } catch (error) {
+          if (!stopped && error.status === 404 && projectRef.current?.id !== id)
+            setProjects(items => items.filter(item => item.id !== id));
+        }
+      }));
+      if (!stopped) timer = setTimeout(poll, 4000);
+    };
+    timer = setTimeout(poll, 4000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [backgroundIds]);
 
   // A workflow may finish in another browser tab while this page is idle.
   // Refresh on returning to it, but never replace a local edit or upload.
@@ -317,7 +343,7 @@ export function useProject(fileOwnerId) {
   };
   const retryUpload = id => {
     const task = uploadTasks.current.get(id);
-    if (!task || uploadingRef.current || projectRef.current?.run?.status === 'running') return;
+    if (!task || uploadingRef.current || inFlight(projectRef.current)) return;
     return importFiles([task.file],task.position,{retryId:id,addToCanvas:task.addToCanvas}).catch(()=>{});
   };
 
@@ -371,6 +397,11 @@ export function useProject(fileOwnerId) {
     const {warnings}=await request(`${projectPath(current.id)}/model-check`,{method:'POST',body:JSON.stringify(options)});
     if(warnings?.length&&!window.confirm(['运行前发现模型配置问题',...warnings,'仍要继续运行吗？'].join('\n')))return;
     if(dirtyRef.current||generation!==versionRef.current||projectRef.current?.id!==current.id)throw new Error('画布已变化，请重新运行。');
+    if (!options.targetNodeId && !options.startNodeId) {
+      return request(`${projectPath(current.id)}/tasks`, {
+        method: 'POST', body: JSON.stringify({revision: current.revision}),
+      });
+    }
     const next = unwrapProject(await request(`${projectPath(current.id)}/run`, {
       method: 'POST', body: JSON.stringify(options),
     }));
@@ -385,7 +416,7 @@ export function useProject(fileOwnerId) {
 
   return {
     catalog, projects, project, graph, loading, working, error, setError, saveState,
-    busy: working || project?.run?.status === 'running' || project?.cloudTransfer?.status === 'uploading', running: project?.run?.status === 'running',
+    busy: working || inFlight(project) || project?.cloudTransfer?.status === 'uploading', running: inFlight(project),
     finishCut: (nodeId,data)=>perform(async()=>{
       const current=await save();
       const next=unwrapProject(await request(projectPath(current.id)+'/cut-review/'+encodeURIComponent(nodeId),{

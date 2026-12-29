@@ -9,7 +9,7 @@ import './node-prompt.css';
 
 export const mediaIcons = { document: FileText, image: Image, video: Video, audio: AudioLines, webpage: Globe };
 export const statusLabels = {
-  review: '待审核', pending: '待运行', running: '生成中', completed: '已完成', failed: '执行失败', stale: '待更新', blocked: '上游未完成', ready: '已导入', cancelled: '已取消',
+  queued: '排队中', review: '待审核', pending: '待运行', running: '生成中', completed: '已完成', failed: '执行失败', stale: '待更新', blocked: '上游未完成', ready: '已导入', cancelled: '已取消',
 };
 
 export function StatusBadge({ status = 'pending', label }) {

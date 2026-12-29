@@ -1,0 +1,10 @@
+.modal.task-center { width:min(660px,94vw); max-width:94vw; text-align:left; }
+.task-center article { display:flex; gap:15px; flex-wrap:wrap; align-items:center; border-top:1px solid var(--line); padding:16px 0; }
+.task-center article > div { display:grid; gap:5px; flex:1 1 230px; min-width:0; overflow-wrap:anywhere; font-size:13px; }
+.task-center article small { font-size:11px; color:var(--muted); }
+.task-center article progress { width:100%; height:6px; accent-color:var(--accent); }
+.task-center article aside { display:flex; gap:6px; }
+.media-replace { display:grid; gap:8px; font-size:12px; margin-bottom:12px; }
+.media-replace select { width:100%; min-width:0; padding:8px; text-overflow:ellipsis; }
+
+.media-replace input[type=file] { display:block; width:100%; margin-top:6px; font-size:11px; }

@@ -112,7 +112,7 @@ export function AssetEditor({ asset, projectId, busy, onSave, onMessage, onDirty
   </div>;
 }
 
-export default function Inspector({ node, project, graph, catalog, busy, onClose, onRemove, onRun, onRunFrom, onSave, onMessage, onDirtyChange, onParametersChange, onOutputDirectoriesChange, onOutputCosChange, onUploadCos, promptEditToken, onAttachmentsChange, onUploadAttachments }) {
+export default function Inspector({ node, onReplaceMedia, project, graph, catalog, busy, onClose, onRemove, onRun, onRunFrom, onSave, onMessage, onDirtyChange, onParametersChange, onOutputDirectoriesChange, onOutputCosChange, onUploadCos, promptEditToken, onAttachmentsChange, onUploadAttachments }) {
   const [tab, setTab] = useState(() => defaultInspectorTab(node));
   const [assetId, setAssetId] = useState(null);
   const [dirty, setDirty] = useState(false);
@@ -158,6 +158,21 @@ export default function Inspector({ node, project, graph, catalog, busy, onClose
     <header><Icon size={18} /><strong title={title}>{title}</strong><button title="关闭面板" onClick={onClose}><X size={17} /></button></header>
     {node.kind === 'script' && <div className="inspector-tabs">{['节点', '参数', '成果'].map((value) => <button key={value} className={tab === value ? 'active' : ''} onClick={() => { if (dirtyRef.current && !window.confirm('修改尚未保存，放弃修改并切换？')) return; setTab(value); }}>{value}{value === '成果' && outputs.length ? ` · ${outputs.length}` : ''}</button>)}</div>}
     <div className="inspector-content">
+      {mediaAsset && ['video','audio'].includes(mediaAsset.type) && !mediaAsset.collection &&
+        <div className="media-replace">替换素材（保留连线）
+          <select aria-label="替换素材" disabled={busy || dirty} value={mediaAsset.id} onChange={event => onReplaceMedia(event.target.value).catch(error => onMessage(error.message))}>
+            {project.assets.filter(asset => asset.type === mediaAsset.type && !asset.collection).map(asset =>
+              <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+          </select>
+          <label>上传并替换
+            <input type="file" disabled={busy || dirty} accept={catalog.mediaTypes.find(item => item.type === mediaAsset.type || item.key === mediaAsset.type)?.extensions.map(ext => '.' + ext.replace(/^\./, '')).join(',') || mediaAsset.type + '/*'}
+              onChange={event => {
+                const file = event.target.files[0];
+                event.target.value = '';
+                if (file) onReplaceMedia(null, file).catch(error => onMessage(error.message));
+              }}/>
+          </label>
+        </div>}
       {node.kind === 'media' ? mediaAsset ? <AssetEditor key={mediaAsset.id} asset={mediaAsset} projectId={project.id} busy={busy} onSave={onSave} onMessage={onMessage} onDirtyChange={reportDirty} /> : <p className="inline-error">素材不存在，请重新导入。</p>
         : tab === '成果' ? outputs.length ? <>
           {outputs.length > 1 && <select aria-label="选择成果" value={previewAsset?.id || ''} onChange={(event) => setAssetId(event.target.value)}>{outputs.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select>}

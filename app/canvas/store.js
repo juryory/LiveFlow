@@ -5,7 +5,7 @@ const {randomUUID} = require('crypto');
 const {validId, fail} = require('./graph');
 
 class CanvasStore {
-  constructor(root) { this.root = path.resolve(root); fs.mkdirSync(this.root, {recursive: true}); }
+  constructor(root, onSave) { this.onSave = onSave; this.root = path.resolve(root); fs.mkdirSync(this.root, {recursive: true}); }
   file(id) {
     if (!validId(id)) fail('项目标识无效');
     return path.join(this.root, `${id}.json`);
@@ -26,6 +26,7 @@ class CanvasStore {
     const target = this.file(project.id), temporary = `${target}.tmp`;
     fs.writeFileSync(temporary, JSON.stringify(project, managed.policy()?managed.saveField:null, 2));
     fs.renameSync(temporary, target);
+    this.onSave?.(project);
     return project;
   }
   create(name) {

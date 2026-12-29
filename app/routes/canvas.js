@@ -46,7 +46,7 @@ function createCanvasRouter(options = {}) {
   router.get('/projects', wrap(async (req, res) => {
     const items = service.store.list();
     if (req.query.include !== 'files') {
-      return res.json({projects: items.map(({id, name, revision, updatedAt, run}) => ({id, name, revision, updatedAt, run}))});
+      return res.json({projects: items.filter(item => !item.snapshot).map(({id, name, revision, updatedAt, run}) => ({id, name, revision, updatedAt, run}))});
     }
     const {fileFolderSummaries} = await import('../../shared/file-organization.mjs');
     const projects = await Promise.all(items.map(async project => {
@@ -77,7 +77,12 @@ function createCanvasRouter(options = {}) {
     project.graph = graph;
     res.status(201).json(await serialize(service.store.save(project)));
   }));
-  router.get('/projects/:id', wrap(async (req, res) => res.json(await serialize(service.get(req.params.id)))));
+  router.get('/projects/:id', wrap(async (req, res) => {
+    const project = service.get(req.params.id);
+    if (req.query.include !== 'run-status') return res.json(await serialize(project));
+    const {id, name, revision, run} = project;
+    res.json({id, name, revision, run: run ? {id: run.id, status: run.status} : null});
+  }));
   router.post('/projects/:id/pick-assistant', wrap(async (req,res) => {
     service.get(req.params.id);
     res.json(await require('../canvas/pick-assistant').assist(req.body));
@@ -203,6 +208,11 @@ function createCanvasRouter(options = {}) {
   router.post('/projects/:id/model-check',wrap((req,res)=>res.json({
     warnings:require('../canvas/model-checks').preflight(service,service.get(req.params.id),req.body||{})
   })));
+  router.get('/tasks', wrap((req, res) => res.json(service.snapshotList())));
+  router.post('/projects/:id/tasks', wrap((req, res) => {
+    const task = service.submitSnapshot(req.params.id, req.body?.revision);
+    res.status(202).json(service.snapshots.get(task.id));
+  }));
   router.post('/projects/:id/run', wrap(async (req, res) => res.status(202).json(await serialize(service.run(req.params.id, req.body?.targetNodeId, req.body?.startNodeId)))));
   router.post('/projects/:id/cancel', wrap(async (req, res) => res.json(await serialize(service.cancel(req.params.id)))));
   const handleError = (error, req, res, next) => {

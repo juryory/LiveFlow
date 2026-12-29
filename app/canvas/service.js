@@ -35,7 +35,7 @@ function freezeArtifactNames(project, artifactNames) {
 }
 class CanvasService {
   constructor({dataDir, uploadDir, execute = executeScript, cosFactory = require('./cos-storage').createCosStorage}) {
-    this.store = new CanvasStore(dataDir);
+    this.store = new CanvasStore(dataDir, project => this.recordSnapshot(project));
     this.uploadDir = path.resolve(uploadDir);
     this.execute = execute;
     this.cosFactory = cosFactory;
@@ -44,6 +44,8 @@ class CanvasService {
     this.cloudPromises = new Map();
     this.cloudControllers = new Map();
     this.active = new Map();
+    this.snapshotLimit = 3;
+    this.snapshots = new Map();
     for (const project of this.store.list()) {
       let changed = false;
       for(const node of project.graph.nodes){
@@ -59,7 +61,7 @@ class CanvasService {
           }
         }
       }
-      if (project.run?.status === 'running') {
+      if (['running','queued'].includes(project.run?.status)) {
         project.run.status = 'failed';
         project.run.error = '服务重启后运行已中断，请重新运行';
         for (const result of Object.values(project.runtime)) if (result.status === 'running') {
@@ -74,12 +76,29 @@ class CanvasService {
       if (changed) {
         for (const result of Object.values(project.runtime)) result.outputs = (result.outputs || []).map(output => project.assets.find(asset => asset.id === output.id) || output);
         this.store.save(project);
-      }
+      } else this.recordSnapshot(project);
     }
   }
   get(id) { return this.active.get(id)?.project || this.activeCloudProjects.get(id) || this.store.get(id); }
   duplicateProject(id, options) { return projectLifecycle.duplicateProject(this, id, options); }
-  deleteProject(id, options) { return projectLifecycle.deleteProject(this, id, options); }
+  deleteProject(id, options) {
+    const result = projectLifecycle.deleteProject(this, id, options);
+    this.snapshots.delete(id);
+    return result;
+  }
+  recordSnapshot(project) {
+    if (!project.snapshot) return;
+    const {id, name, snapshot, run, runtime} = project;
+    const results = Object.values(runtime);
+    this.snapshots.set(id, {id, name, ...snapshot, status: run.status, error: run.error,
+      completed: results.filter(r => r.status === 'completed').length,
+      total: project.graph.nodes.filter(n => n.kind === 'script').length,
+      stage: results.find(r => r.status === 'running')?.progress?.stage || run.logs.at(-1)?.message});
+  }
+  snapshotList() {
+    for (const {project} of this.active.values()) this.recordSnapshot(project);
+    return {limit: this.snapshotLimit, tasks: [...this.snapshots.values()].sort((a,b) => b.createdAt.localeCompare(a.createdAt))};
+  }
   createProject(options = {}) {
     if (!options || typeof options !== 'object' || Array.isArray(options)) fail('项目参数格式不正确');
     const {name, templateKey, sourceProjectId, sourceAssetId} = options;
@@ -570,6 +589,16 @@ class CanvasService {
   }
   run(id, targetNodeId, startNodeId) {
     const project = this.idle(id);
+    const plan = this.prepareRun(project, targetNodeId, startNodeId);
+    return this.launch(project, plan, targetNodeId, startNodeId);
+  }
+  submitSnapshot(id, revision) {
+    const project = this.idle(id);
+    if (revision !== project.revision) fail('画布已更新，请刷新后再提交任务', 409);
+    const plan = this.prepareRun(project);
+    return projectLifecycle.duplicateProject(this, id, {revision}, next => this.launch(next, plan));
+  }
+  prepareRun(project, targetNodeId, startNodeId) {
     const graph = normalizeGraph(project.graph, project.assets);
     const plan = executionPlan(graph, targetNodeId, startNodeId);
     for (const node of graph.nodes) if (node.kind === 'script' && plan.includes(node.id)) this.nodeAttachments(project, node);
@@ -587,17 +616,47 @@ class CanvasService {
       }
     }
     project.graph = graph;
-    return this.launch(project, plan, targetNodeId, startNodeId);
+    return plan;
   }
   launch(project, plan, targetNodeId, startNodeId, uploadId) {
     const id = project.id;
     const runId = randomUUID();
     project.run = {id: runId, status: 'running', startedAt: new Date().toISOString(), logs: [], targetNodeId: targetNodeId || null, startNodeId: startNodeId || null};
-    const entry = {project, tasks: new Set(), cancelRequested: false, promise: null};
-    this.active.set(id, entry);
+    const entry = {project, tasks: new Set(), cancelRequested: false, promise: null, plan, uploadId};
+    if (project.snapshot && this.snapshotSlots() <= 0) {
+      project.run.status = 'queued';
+      delete project.run.startedAt;
+      this.log(project, '任务已排队，有空位时自动启动');
+      entry.promise = new Promise(resolve => {entry.resume = resolve;});
+    }
     this.store.save(project);
-    entry.promise = Promise.resolve().then(() => this.executePlan(entry, plan, uploadId));
+    this.active.set(id, entry);
+    if (!entry.resume) entry.promise = Promise.resolve().then(() => this.executePlan(entry, plan, uploadId));
     return project;
+  }
+  snapshotSlots() {
+    return this.snapshotLimit - [...this.active.values()].filter(entry => entry.project.snapshot && !entry.resume).length;
+  }
+  drainSnapshots() {
+    for (const entry of this.active.values()) {
+      if (this.snapshotSlots() <= 0) break;
+      if (!entry.resume) continue;
+      const {project, resume, plan, uploadId} = entry;
+      project.run.status = 'running';
+      project.run.startedAt = new Date().toISOString();
+      this.log(project, '排队结束，开始运行');
+      try { this.store.save(project); }
+      catch (error) {
+        project.run.status = 'failed';
+        project.run.error = '任务启动失败，请检查磁盘空间';
+        this.recordSnapshot(project);
+        this.active.delete(project.id);
+        resume();
+        continue;
+      }
+      delete entry.resume;
+      resume(this.executePlan(entry, plan, uploadId));
+    }
   }
   log(project, message, nodeId) {
     project.run.logs.push({at: new Date().toISOString(), message: require('./managed').redact(String(message)).slice(0, 2000), ...(nodeId ? {nodeId} : {})});
@@ -798,12 +857,26 @@ class CanvasService {
     } finally {
       clearCancel(runId);
       if (project.run.status !== 'review') project.run.completedAt = new Date().toISOString();
-      try { this.store.save(project); } finally { this.active.delete(project.id); }
+      try { this.store.save(project); } finally {
+        this.active.delete(project.id);
+        this.recordSnapshot(project);
+        if (project.snapshot) this.drainSnapshots();
+      }
     }
   }
   cancel(id) {
     const entry = this.active.get(id);
     if (!entry) fail('项目没有正在运行的工作流');
+    if (entry.resume) {
+      const {project} = entry;
+      project.run.status = 'cancelled';
+      project.run.completedAt = new Date().toISOString();
+      this.log(project, '已取消排队');
+      this.store.save(project);
+      this.active.delete(id);
+      entry.resume();
+      return project;
+    }
     entry.cancelRequested = true;
     requestCancel(entry.project.run.id);
     for (const taskId of entry.tasks) requestCancel(taskId);
