@@ -137,9 +137,24 @@ function draw(){
  let at='';
  for(const part of dir.split('/').filter(Boolean)){at+=part+'/';const dest=at;nav.append(' / ',btn(part,()=>openDir(dest)))}
  if(q)nav.append(' / 搜索结果');
- for(const path of folders.filter(x=>!q&&x.startsWith(dir)&&!x.slice(dir.length,-1).includes('/')).sort()){
+ if(!q&&dir==='_asr/')nav.append(el('small','云端识别的中转音频将在识别成功并保存结果后自动删除，识别期间请勿手动删除。','muted'));
+ const order=$('sort').selectedIndex;
+ const groups=new Map();
+ for(const f of files){
+  if(q||!f.name.startsWith(dir))continue;
+  const slash=f.name.indexOf('/',dir.length);
+  if(slash<0)continue;
+  const path=f.name.slice(0,slash+1);
+  if(!groups.has(path))groups.set(path,{path,inside:[],size:0});
+  const group=groups.get(path);
+  group.inside.push(f);group.size+=f.size;
+ }
+ const children=[...groups.values()];
+ if(order===1)children.sort((a,b)=>b.size-a.size);
+ if(order===2)children.sort((a,b)=>a.path.localeCompare(b.path,'zh'));
+ for(const {path,inside} of children){
   const row=el('div','','row');row.append(el('span','目录','icon folder'),btn(path.slice(dir.length,-1),()=>openDir(path),'name'));
-  const inside=files.filter(f=>f.name.startsWith(path));
+  if(inside[0].modified)row.append(el('small',date(inside[0].modified),'date'));
   const members=inside.filter(isFile);
   row.prepend(checkbox(members,path));
   if(members.length)row.append(btn('分享文件夹',()=>bundle(members.map(f=>f.key),path)));
@@ -147,7 +162,8 @@ function draw(){
   list.append(row)
  }
  const visible=files.filter(f=>!f.name.endsWith('/.lf-folder')&&!f.name.endsWith('/')&&(q?f.name.toLowerCase().includes(q):f.name.startsWith(dir)&&!f.name.slice(dir.length).includes('/')));
- visible.sort([(a,b)=>Date.parse(b.modified)-Date.parse(a.modified),(a,b)=>b.size-a.size,(a,b)=>a.name.localeCompare(b.name,'zh')][$('sort').selectedIndex]);
+ if(order===1)visible.sort((a,b)=>b.size-a.size);
+ if(order===2)visible.sort((a,b)=>a.name.localeCompare(b.name,'zh'));
  for(const f of visible){
   const row=el('div','','row'),actions=el('div','','actions'),name=f.name.split('/').pop();
   actions.append(btn('预览',()=>preview(f)),btn('下载',async()=>location.assign(await url(f,1))),btn('分享',()=>share(f)),btn('导入画布',()=>importFile(f)),btn('移动/改名',()=>move(f)),btn('删除',()=>confirmRemoval([f]),'danger'));

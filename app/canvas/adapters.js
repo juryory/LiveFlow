@@ -1,6 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const { randomUUID } = require('crypto');
 const catalog = require('../../shared/canvas-catalog.json');
 const {settingsStore} = require('../../config/settingsStore');
 const {normalizeParameters, parameterOverrides} = require('./parameters');
@@ -153,14 +152,6 @@ async function executeConfiguredScript({ key, input, inputs, attachments, workDi
       if (ffmpegPath) require('fluent-ffmpeg').setFfmpegPath(ffmpegPath);
       const result = await require('../../script/01_transcode').denoiseAudioFile(input.path, outputPath, taskId);
       if (!result.ok) throw new Error('所有降噪引擎均失败，未生成降噪音频');
-      break;
-    }
-    case 'asr': {
-      const prefix = `canvas-${randomUUID()}`;
-      const {normalizeCosPrefix, DEFAULT_COS_PREFIX} = require('../../utils/cosPath');
-      const root = normalizeCosPrefix(settingsStore.get('COS_OUTPUT_PREFIX', DEFAULT_COS_PREFIX));
-      const url = await require('../../script/02_upload_cos').uploadAudio(input.path, prefix, taskId, `${root}/_asr`, input.name);
-      await require('../../script/03_asr').performAsr(url, outputPath, taskId);
       break;
     }
     case 'split_srt': {

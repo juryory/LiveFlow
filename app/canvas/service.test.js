@@ -381,6 +381,15 @@ test('HTTP upload → save → real HTML run exposes sandboxed artifact and edit
     assert.equal((await (await fetch(base+'/tasks')).json()).tasks[0].status,'completed');
     assert.deepEqual((await (await fetch(base+'/projects')).json()).projects.map(p => p.id),[f.project.id]);
     assert.equal(f.service.get(job.id).snapshot.sourceId,f.project.id);
+    const listed = (await (await fetch(base+'/tasks')).json()).tasks[0];
+    const remove = revision => fetch(`${base}/projects/${job.id}`, {
+      method:'DELETE', headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision})
+    });
+    assert.equal((await remove(listed.taskRevision - 1)).status,409);
+    assert.equal((await remove(listed.taskRevision)).status,200);
+    assert.equal((await (await fetch(base+'/tasks')).json()).tasks.length,0);
+    assert.equal(fs.existsSync(f.service.projectDir(job.id)),false);
+    assert.equal(f.service.text(f.project.id,asset.id),'# Updated market notes');
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

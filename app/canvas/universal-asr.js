@@ -302,12 +302,14 @@ async function executeAsr({input, workDir, taskId, parameters = {}}) {
   if (!fs.statSync(input.path).isFile() || fs.statSync(input.path).size <= 0) throw new Error('语音识别音频文件为空或不可读取');
   await outputDirectory(workDir);
   logger.progress('语音识别', null, taskId, normalized.provider === 'local' ? '准备本地模型' : '上传音频', {mode: 'indeterminate', stage: '准备识别'});
-  let segments;
+  let segments, removeAudio;
   if (normalized.provider === 'local') segments = await recognizeLocal(input.path, normalized, taskId, timing);
   else {
     const {normalizeCosPrefix, DEFAULT_COS_PREFIX} = require('../../utils/cosPath');
     const root = normalizeCosPrefix(require('../../config/settingsStore').settingsStore.get('COS_OUTPUT_PREFIX', DEFAULT_COS_PREFIX));
-    const url = await require('../../script/02_upload_cos').uploadAudio(input.path, `canvas-asr-${require('crypto').randomUUID()}`, taskId, `${root}/_asr`, input.name);
+    const url = await require('../../script/02_upload_cos').uploadAudio(input.path,
+      `canvas-asr-${require('crypto').randomUUID()}`, taskId, `${root}/_asr`, input.name,
+      remove => {removeAudio = remove;});
     throwIfCancelled(taskId);
     segments = normalized.provider === 'aliyun' ? await recognizeAliyun(url, normalized, taskId, timing) : await recognizeTencent(url, normalized, taskId, timing);
   }
@@ -328,6 +330,14 @@ async function executeAsr({input, workDir, taskId, parameters = {}}) {
     await fs.promises.writeFile(outputs[index].path, content, 'utf8');
   }
   throwIfCancelled(taskId);
+  if (removeAudio) {
+    try {
+      await removeAudio();
+      logger.info('已清理本次语音识别的 COS 中转音频', taskId);
+    } catch {
+      logger.warn('语音识别结果已保存，但中转音频清理失败，请检查 COS 删除权限或在云盘 _asr 目录手动清理。', taskId);
+    }
+  }
   return {outputs};
 }
 

@@ -36,9 +36,47 @@ async function serverFixture(t, respond) {
 }
 function mockUpload(t) {
   const calls = [];
-  t.mock.method(require('../../script/02_upload_cos'), 'uploadAudio', async (...args) => {calls.push(args);return 'https://mock-cos.invalid/audio.wav?signature=fake';});
+  calls.removed = [];
+  t.mock.method(require('../../script/02_upload_cos'), 'uploadAudio', async (...args) => {
+    calls.push(args);
+    args[5](async () => { calls.removed.push(args[1]); });
+    return 'https://mock-cos.invalid/audio.wav?signature=fake';
+  });
   return calls;
 }
+
+test('concurrent ASR cleanup targets only the successful upload, after local output is saved', async t => {
+  const f = fixture(t), asr = require('../../script/03_asr');
+  const uploaded = [], removed = [];
+  const client = settingsStore.scopedRun(cloudSettings, () => require('../../script/02_upload_cos').getCosClient());
+  t.mock.method(client,'putObject',({Body, Key}, callback) => {
+    uploaded.push(Key);
+    Body.on('end', () => callback(null,{headers:{'x-cos-version-id':'v1'}})).resume();
+  });
+  t.mock.method(client,'getObjectUrl',({Key}, callback) => callback(null,{Url:'https://mock.invalid/'+Key}));
+  t.mock.method(client,'deleteObject',(params, callback) => {
+    removed.push({params, saved: ['output.srt','output.txt','transcript.json'].every(name => fs.existsSync(path.join(f.work('ok'), name)))});
+    callback(new Error('simulated deletion failure'));
+  });
+  const warnings = t.mock.method(require('../../utils/logger'), 'warn', () => {});
+  let successKey;
+  t.mock.method(asr,'submitAsrTask',async (url,id) => {
+    if (id === 'ok') successKey = url.slice('https://mock.invalid/'.length);
+    return id;
+  });
+  t.mock.method(asr,'waitForAsrCompletion',async id => {
+    if (id !== 'ok') throw new Error('recognition failed');
+    return {ResultDetail:[{StartMs:0,EndMs:1000,FinalSentence:'成功'}]};
+  });
+  const run = taskId => executeAsr({taskId, input:f.input, workDir:f.work(taskId), parameters:{provider:'tencent'}});
+  const [result] = await settingsStore.scopedRun({...cloudSettings,COS_OUTPUT_PREFIX:'test/asr'}, () =>
+    Promise.all([run('ok'), assert.rejects(run('failed'), /recognition failed/)]));
+  assert.equal(result.outputs.length,3);
+  assert.equal(new Set(uploaded).size,2);
+  assert.ok(uploaded.includes(successKey) && successKey.startsWith('test/asr/_asr/canvas-asr-'));
+  assert.deepEqual(removed,[{params:{Bucket:cloudSettings.COS_BUCKET,Region:cloudSettings.COS_REGION,Key:successKey,VersionId:'v1'},saved:true}]);
+  assert.ok(warnings.mock.calls.some(call => call.arguments[0].includes('清理失败')));
+});
 
 test('ASR preflight checks cloud credentials and local configured model folders synchronously without downloading', t => {
   const f = fixture(t), original = settingsStore.get;
@@ -74,6 +112,7 @@ test('Tencent ASR forwards diarization parameters, retains speaker zero and emit
   assert.equal(uploads.length, 1);assert.equal(calls[0][2].SpeakerDiarization, 1);assert.equal(calls[0][2].SpeakerNumber, 2);assert.equal(calls[0][2].HotwordList, '腾讯云|5');
   assert.deepEqual(result.outputs.map(output => output.outputPort), ['output', 'text', 'transcript']);
   assert.equal(uploads[0][4],f.input.name);
+  assert.deepEqual(uploads.removed, [uploads[0][1]]);
   assert.deepEqual(parseSrt(fs.readFileSync(result.outputs[0].path, 'utf8')).map(cue => cue.text), ['第一句', '第二句']);
   assert.match(fs.readFileSync(result.outputs[1].path, 'utf8'), /\[说话人 0\] 第一句/);
   const transcript = JSON.parse(fs.readFileSync(result.outputs[2].path));
@@ -95,7 +134,7 @@ test('legacy Tencent submission defaults remain compatible and optional override
 });
 
 test('Aliyun loopback async submission and polling honor official body fields and never forward API keys to transcript downloads', async t => {
-  const f = fixture(t);mockUpload(t);let polls = 0, server;
+  const f = fixture(t), uploads = mockUpload(t);let polls = 0, server;
   server = await serverFixture(t, call => {
     if (call.path.endsWith('/transcription')) return {data: {output: {task_id: 'loop-task', task_status: 'PENDING'}}};
     if (call.path.endsWith('/tasks/loop-task')) return {data: {output: ++polls < 2 ? {task_status: 'PENDING'} : {task_status: 'SUCCEEDED', results: [{subtask_status: 'SUCCEEDED', transcription_url: `${server.origin}/result.json`}]}}};
@@ -103,6 +142,7 @@ test('Aliyun loopback async submission and polling honor official body fields an
   });
   const result = await settingsStore.scopedRun({...cloudSettings, ALIYUN_ASR_BASE_URL: server.base}, () => executeAsr({input: f.input, workDir: f.work('aliyun'), parameters: {provider: 'aliyun', diarization: 'yes', speakerCount: 2, language: 'zh'}}));
   const submission = server.calls[0];
+  assert.deepEqual(uploads.removed,[uploads[0][1]]);
   assert.equal(submission.method, 'POST');assert.equal(submission.headers['x-dashscope-async'], 'enable');
   assert.equal(submission.body.model, 'paraformer-v2');assert.deepEqual(submission.body.parameters, {channel_id: [0], diarization_enabled: true, speaker_count: 2, language_hints: ['zh']});
   assert.ok(server.calls.filter(call => call.path.includes('/tasks/')).every(call => call.method === 'GET'));
@@ -111,7 +151,7 @@ test('Aliyun loopback async submission and polling honor official body fields an
 });
 
 test('Aliyun supports method rejection fallback and refuses failed or empty subtasks without output artifacts', async t => {
-  const f = fixture(t);mockUpload(t);let server;
+  const f = fixture(t), uploads = mockUpload(t);let server;
   server = await serverFixture(t, call => {
     if (call.path.endsWith('/transcription')) return {data: {output: {task_id: 'fallback'}}};
     if (call.method === 'GET') return {status: 405, data: {message: 'Use POST'}};
@@ -120,6 +160,7 @@ test('Aliyun supports method rejection fallback and refuses failed or empty subt
   await settingsStore.scopedRun({...cloudSettings, ALIYUN_ASR_BASE_URL: server.base}, () => assert.rejects(executeAsr({input: f.input, workDir: f.work('ali-fail'), parameters: {provider: 'aliyun'}}), /子任务失败/));
   assert.deepEqual(server.calls.map(call => call.method), ['POST', 'GET', 'POST']);
   assert.equal(fs.existsSync(path.join(f.work('ali-fail'), 'transcript.json')), false);
+  assert.deepEqual(uploads.removed, []);
   assert.throws(() => normalizeSegments([]), /没有返回有效/);
   assert.throws(() => normalizeSegments([{start: 2, end: 1, text: 'bad'}]), /无效的分段时间/);
 });

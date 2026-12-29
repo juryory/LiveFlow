@@ -22,7 +22,10 @@ function createCosRouter(service) {
   });
   router.get('/', wrap(async (req, res) => {
     const storage = service.cosFactory();
-    const files=await storage.list();
+    // Both browsers build folders in order of first appearance. Sorting the
+    // complete listing puts each folder at its newest descendant's timestamp.
+    const files = [...await storage.list()].sort((a,b) =>
+      (Date.parse(b.modified) || 0) - (Date.parse(a.modified) || 0) || a.name.localeCompare(b.name,'zh'));
     if (managed.policy()) return res.json({root:'工作区',bucket:'云端文件',files:files.map(file=>({...file,key:'files/'+file.name}))});
     res.json({root: storage.root, bucket: storage.bucket, files, canShare: true});
   }));

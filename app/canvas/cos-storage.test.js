@@ -247,6 +247,16 @@ test('cloud HTTP delete removes only selected objects, leaves local bytes and up
   const base = `http://127.0.0.1:${server.address().port}/api/canvas/cos`;
   const listed = await (await fetch(base)).json(); assert.equal(listed.files.length, 1);
   assert.equal(listed.canShare,true);
+  const originalList = f.storage.list;
+  f.storage.list = async () => [
+    {name:'A/old.txt', modified:'2026-01-01T00:00:00Z'},
+    {name:'Z/sub/new.txt', modified:'2026-02-01T00:00:00Z'},
+    {name:'A/middle.txt', modified:'2026-01-10T00:00:00Z'},
+    {name:'B/unknown.txt'}
+  ];
+  const sorted = await (await fetch(base)).json();
+  assert.deepEqual(sorted.files.map(file => file.name), ['Z/sub/new.txt','A/middle.txt','A/old.txt','B/unknown.txt']);
+  f.storage.list = originalList;
   const share = base+'/link?share=1&key='+encodeURIComponent(f.calls[0]);
   assert.equal((await (await fetch(share)).json()).url,await f.storage.link(f.calls[0]));
   assert.equal((await fetch(share+'&bucket=wrong&region=wrong')).status,400);

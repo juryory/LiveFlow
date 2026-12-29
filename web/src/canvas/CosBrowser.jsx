@@ -60,7 +60,8 @@ export default function CosBrowser({onClose, onSettings, onChanged, busy}) {
     <div className="cos-toolbar"><button className="button" disabled={working} onClick={load}><RefreshCw size={14}/>刷新</button><button className="button" disabled={working} onClick={onSettings}>COS 设置</button><button className="button" disabled={working || busy || !selection.length} onClick={remove}><Trash2 size={14}/>删除所选{selection.length ? `（${selection.length}）` : ''}</button><span>{data.canShare ? '公网链接有效期 15 分钟，持有者可直接访问文件。' : '删除云端文件会保留本地副本'}</span></div>
     {error && <p className="inline-error" role="alert">{error}</p>}
     <nav className="cos-breadcrumbs"><button onClick={() => {setDirectory('');setSelection([]);}}>根目录</button>{directory.split('/').filter(Boolean).map((part, index, parts) => <button key={index} onClick={() => {setDirectory(parts.slice(0, index + 1).join('/') + '/');setSelection([]);}}> / {part}</button>)}</nav>
-    <div className="cos-files">{working && <p role="status">正在处理…</p>}
+    <div className="cos-files"><p>文件夹和文件分别按最近修改时间排序。{directory === '_asr/' && '此目录中的中转音频将在识别成功并保存结果后自动删除，识别期间请勿手动删除。'}</p>
+      {working && <p role="status">正在处理…</p>}
       {!working && !remaining.length && <p>此目录暂无云端文件。在节点「文件存放位置」中开启自动上传，或为已有成果点击上传。</p>}
       {folders.map(folder => {
         const prefix = `${directory}${folder}/`, members = remaining.filter(file => file.name.startsWith(prefix)).map(file => file.key);

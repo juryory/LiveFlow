@@ -245,8 +245,16 @@ export function useProject(fileOwnerId) {
     return next;
   });
 
-  const deleteProject = () => perform(async () => {
+  const deleteProject = (task) => perform(async () => {
+    if (task && task.id !== projectRef.current?.id) {
+      return request(projectPath(task.id), {
+        method: 'DELETE', body: JSON.stringify({revision: task.taskRevision}),
+      });
+    }
     const current = await save();
+    if (task && (current.id !== task.id || current.revision !== task.taskRevision)) {
+      throw new Error('任务已更新，请重新确认后删除');
+    }
     const result = await request(projectPath(current.id), {
       method: 'DELETE', body: JSON.stringify({revision: current.revision}),
     });
@@ -262,8 +270,9 @@ export function useProject(fileOwnerId) {
       const response = await request('/projects');
       const items = Array.isArray(response) ? response : response.projects || [];
       setProjects(items);
-      const next = items.length
-        ? unwrapProject(await request(projectPath(items[0].id)))
+      const preferred = items.find(item => item.id === current.snapshot?.sourceId) || items[0];
+      const next = preferred
+        ? unwrapProject(await request(projectPath(preferred.id)))
         : unwrapProject(await request('/projects', {method: 'POST', body: JSON.stringify({name: '我的内容工作台'})}));
       adopt(next);
     } catch (failure) {

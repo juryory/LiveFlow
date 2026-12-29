@@ -55,9 +55,10 @@ const getSignedCosUrl = (bucket, region, key) => {
  * @param {string} cosPath
  * @param {string|null} taskId
  * @param {function|null} onProgress
+ * @param {function|null} onCleanupReady Receives a remover bound to this upload.
  * @returns {Promise<string>}
  */
-const uploadToCos = (filePath, cosPath, taskId = null, onProgress = null) => {
+const uploadToCos = (filePath, cosPath, taskId = null, onProgress = null, onCleanupReady = null) => {
   return new Promise((resolve, reject) => {
     const {bucket, region} = requireCosConfiguration();
     const cos = getCosClient();
@@ -72,7 +73,7 @@ const uploadToCos = (filePath, cosPath, taskId = null, onProgress = null) => {
       Key: cosPath,
       Body: fs.createReadStream(filePath),
       ContentLength: fs.statSync(filePath).size
-    }, async (err) => {
+    }, async (err, uploaded) => {
       if (err) {
         logger.step('上传COS', 'fail', taskId);
         logger.error(`上传失败: ${err.message}`, taskId);
@@ -82,6 +83,12 @@ const uploadToCos = (filePath, cosPath, taskId = null, onProgress = null) => {
 
       try {
         const url = await getSignedCosUrl(bucket, region, cosPath);
+        // Keep the original client and destination even if settings change during ASR.
+        const version = uploaded?.VersionId || uploaded?.headers?.['x-cos-version-id'];
+        onCleanupReady?.(() => new Promise((done, failed) => {
+          cos.deleteObject({Bucket: bucket, Region: region, Key: cosPath, ...(version ? {VersionId: version} : {})},
+            error => error ? failed(error) : done());
+        }));
         logger.step('上传COS', 'complete', taskId);
         logger.success(`上传完成: ${url}`, taskId);
         resolve(url);
@@ -98,10 +105,10 @@ const uploadToCos = (filePath, cosPath, taskId = null, onProgress = null) => {
   });
 };
 
-const uploadAudio = (audioPath, timestamp, taskId = null, rootPrefix = COS_ROOT_PREFIX, displayName) => {
+const uploadAudio = (audioPath, timestamp, taskId = null, rootPrefix = COS_ROOT_PREFIX, displayName, onCleanupReady) => {
   const fileName = displayName ? require('../app/canvas/archive-service').safeComponent(displayName) : path.basename(audioPath);
   const cosPath = path.posix.join(require('../utils/cosPath').normalizeCosPrefix(rootPrefix), timestamp, fileName);
-  return uploadToCos(audioPath, cosPath, taskId);
+  return uploadToCos(audioPath, cosPath, taskId, null, onCleanupReady);
 };
 
 const uploadGeneratedFile = (filePath, timestamp, taskId = null) => {

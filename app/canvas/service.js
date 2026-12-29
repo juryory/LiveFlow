@@ -90,7 +90,7 @@ class CanvasService {
     if (!project.snapshot) return;
     const {id, name, snapshot, run, runtime} = project;
     const results = Object.values(runtime);
-    this.snapshots.set(id, {id, name, ...snapshot, status: run.status, error: run.error,
+    this.snapshots.set(id, {id, name, ...snapshot, taskRevision: project.revision, status: run.status, error: run.error,
       completed: results.filter(r => r.status === 'completed').length,
       total: project.graph.nodes.filter(n => n.kind === 'script').length,
       stage: results.find(r => r.status === 'running')?.progress?.stage || run.logs.at(-1)?.message});

@@ -604,7 +604,16 @@ export default function CanvasApp() {
           <a className="drive-launch" href="/drive" target="_blank" rel="noopener noreferrer" aria-label="COS 云端文件" title="打开 COS 云端文件">
             <Cloud size={17} strokeWidth={1.9}/><span>云盘</span><ArrowUpRight size={13} strokeWidth={2} aria-hidden="true"/>
           </a> :
-          <button className="drive-launch" aria-label="COS 云端文件" title="打开 COS 云端文件" disabled={busy || assetDirty || loading} onClick={() => state.save().then(() => setModal('cos')).catch(noop)}><Cloud size={17}/><span>云盘</span></button>)}<TaskCenter latest={latestTask} current={project} disabled={navigationBusy} onOpen={async (id, returning) => {
+          <button className="drive-launch" aria-label="COS 云端文件" title="打开 COS 云端文件" disabled={busy || assetDirty || loading} onClick={() => state.save().then(() => setModal('cos')).catch(noop)}><Cloud size={17}/><span>云盘</span></button>)}
+        <TaskCenter latest={latestTask} current={project} disabled={navigationBusy} onDelete={async task => {
+            if (assetDirtyRef.current) throw new Error('请先保存素材或节点参数');
+            const result = await state.deleteProject(task);
+            if (task.id === project?.id || task.id === foreignId) {
+              setView('画布');
+              setLogOpen(false);
+            }
+            setToast(result.warning || '任务和本地成果已删除');
+          }} onOpen={async (id, returning) => {
             if (assetDirtyRef.current) throw new Error('请先保存素材或节点参数');
             await state.switchProject(id);
             setView('画布');
