@@ -7,6 +7,8 @@
 1. 在已安装 Docker Compose 和 BuildKit 的主机上执行 `docker compose up -d --build`。镜像会下载并校验 DeepFilterNet 0.5.6，在构建时用一秒测试音频验证降噪。数据保存在命名卷 `liveflow-data` 中，更新时请保留该卷。
 2. 在主机执行 `curl -fsS http://127.0.0.1:3000/health` 检查服务。使用 `docker compose exec liveflow cat /var/lib/liveflow/data/initial-admin-password.txt` 读取首次设置密码，登录系统设置后修改密码。
 3. 默认仅监听主机回环地址。推荐通过带认证的 HTTPS 反向代理访问整个应用，按实际代理层数设置 `LIVEFLOW_TRUST_PROXY`。如仅在可信隔离局域网直连，可在根目录 `.env` 设置 `LIVEFLOW_BIND_IP` 为 NUC9 的内网地址，按需设置 `LIVEFLOW_PORT`，再执行 `docker compose up -d`。设置密码只保护设置，工作区和素材由访问者共享，请勿直接暴露公网。
+   - **云盘免登录**。服务器版默认允许通过内网 IP（10.x、172.16–31.x、192.168.x）或本机地址直接访问云盘。能直连的内网设备均可查看、上传、分享和删除文件。系统设置仍需密码。请仅在可信网络启用，禁止公网端口转发。
+   - 在根目录 `.env` 设置 `LIVEFLOW_DRIVE_LAN_ORIGIN=off` 可恢复云盘登录。使用内网主机名或需限定唯一入口时，填写完整地址，例如 `LIVEFLOW_DRIVE_LAN_ORIGIN=http://nas.local:3100`。修改后运行 `docker compose up -d`。配置可信代理后不再自动识别内网入口，带转发头的请求仍须登录。
 4. 配置腾讯云 COS、语音识别及文本模型。阿里云识别也需要 COS。新建「直播工作流 · 基础节点版」，默认腾讯云识别，长图默认关闭。若需要降噪，在「转码为音频」和「语音识别」之间插入「音频降噪」，镜像默认使用 DeepFilterNet，单片并发。
 5. 在「语音识别」节点完成后点击「字幕精校」，双击时间轴字幕条改字，点击「完成精修」保存 SRT。下游结果会标记为待更新，按需重新运行。在选片工作台可下载入选打点 TXT，手动勾选后仅下载已选条目，时间码按 50 fps 显示。
 
